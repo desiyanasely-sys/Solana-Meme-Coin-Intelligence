@@ -102,6 +102,35 @@ $("auth-sign-up")?.addEventListener("click", async () => {
   if (error) return setAuthMessage(error.message);
   setAuthMessage(data.session ? "Account created. Cloud sync is being enabled…" : "Account created. Check your email to confirm the address, then sign in.");
 });
+$("auth-resend-confirmation")?.addEventListener("click", async () => {
+  if (!authClient) return setAuthMessage("Supabase client could not load.");
+  const email = $("auth-email").value.trim();
+  if (!email) return setAuthMessage("Enter the email address used when creating your account.");
+  const button = $("auth-resend-confirmation");
+  button.disabled = true;
+  setAuthMessage("Requesting a new confirmation email…");
+  const { error } = await authClient.auth.resend({
+    type: "signup",
+    email,
+    options: { emailRedirectTo: window.location.origin }
+  });
+  if (error) {
+    setAuthMessage("Could not resend confirmation: " + error.message + ". Do not keep retrying; wait for the email limit to reset.");
+    button.disabled = false;
+    return;
+  }
+  setAuthMessage("Confirmation email requested. Check Inbox and Spam. If it does not arrive, wait before requesting another.");
+  let remaining = 60;
+  button.textContent = "Try again in " + remaining + "s";
+  const timer = setInterval(() => {
+    remaining -= 1;
+    if (remaining <= 0) {
+      clearInterval(timer);
+      button.disabled = false;
+      button.textContent = "Resend confirmation email";
+    } else button.textContent = "Try again in " + remaining + "s";
+  }, 1000);
+});
 $("auth-sign-out")?.addEventListener("click", async () => {
   const { error } = await authClient.auth.signOut();
   setAuthMessage(error ? error.message : "Signed out.");
