@@ -194,8 +194,6 @@ function collectPumpCreateMints(tx) {
   const found = new Set();
   const logs = tx.meta?.logMessages || [];
   if (!logs.some(line => /Instruction: Create(?:V2)?/i.test(line))) return [];
-  // Only accept mint addresses actually recorded in this transaction's
-  // post-token balances; this excludes config and authority accounts.
   const createdMints = new Set((tx.meta?.postTokenBalances || []).map(balance => balance.mint).filter(Boolean));
   if (!createdMints.size) return [];
   const instructions = [...(tx.transaction?.message?.instructions || []), ...((tx.meta?.innerInstructions || []).flatMap(group => group.instructions || []))];
@@ -207,10 +205,11 @@ function collectPumpCreateMints(tx) {
     const isCreateInstruction = /create/i.test(parsedType) || data.startsWith("52zoRTfx1nE") || data.startsWith("ctY7UoGVwdd");
     if (!isCreateInstruction) continue;
     const info = instruction.parsed?.info || {};
-    const accounts = Array.isArray(instruction.accounts) ? instruction.accounts : [];
-    const candidates = [info.mint, info.tokenMint, accounts[0]?.pubkey || accounts[0]];
+    const rawAccounts = Array.isArray(instruction.accounts) ? instruction.accounts : [];
+    const instructionAccounts = rawAccounts.map(account => typeof account === "string" ? account : (account?.pubkey?.toString?.() || account?.pubkey)).filter(Boolean);
+    const candidates = [info.mint, info.tokenMint, ...instructionAccounts].filter(Boolean);
     for (const candidate of candidates) {
-      if (typeof candidate === "string" && createdMints.has(candidate) && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(candidate)) { found.add(candidate); break; }
+      if (createdMints.has(candidate) && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(candidate)) found.add(candidate);
     }
   }
   return [...found];
@@ -326,6 +325,7 @@ async function discoverTokens(env) {
   let feedTokens = [];
   let feedError = null;
   const feedUrls = [
+    { label: "latest", url: "https://frontend-api-v3.pump.fun/coins/latest" },
     { label: "active-bonding", url: "https://frontend-api-v3.pump.fun/coins?offset=0&limit=50&sort=created_timestamp&order=DESC&includeNsfw=false&complete=false" },
     { label: "graduated", url: "https://frontend-api-v3.pump.fun/coins?offset=0&limit=50&sort=created_timestamp&order=DESC&includeNsfw=false&complete=true" }
   ];
@@ -336,7 +336,11 @@ async function discoverTokens(env) {
     for (let i = 0; i < feedUrls.length; i++) {
       try {
         const feed = feedUrls[i];
-        const candidate = await fetchProviderJson(env, "pump-lifecycle-" + feed.label, feed.url, { ttlSeconds: 20, timeoutMs: 12000 });
+        const candidate = await fetchProviderJson(env, "pump-lifecycle-v2-" + feed.label, feed.url, {
+          ttlSeconds: 30,
+          timeoutMs: 12000,
+          headers: { accept: "application/json", "user-agent": "Mozilla/5.0 (compatible; MemeIntel/1.0)", referer: "https://pump.fun/", origin: "https://pump.fun" }
+        });
         const payload = candidate.data;
         const candidateRows = Array.isArray(payload) ? payload : (Array.isArray(payload?.coins) ? payload.coins : (Array.isArray(payload?.data) ? payload.data : []));
         feedResults.push({ label: feed.label, count: candidateRows.length, cache: candidate.cache });
@@ -354,7 +358,7 @@ async function discoverTokens(env) {
       dedupedRows.set(mint, previous ? { ...previous, ...coin, complete: Boolean(previous.complete || coin.complete || coin.__feedLabel === "graduated") } : { ...coin, complete: Boolean(coin.complete || coin.__feedLabel === "graduated") });
     }
     rows = [...dedupedRows.values()];
-    if (!rows.length) throw new Error(lastFeedError || "Pump.fun active and graduated feeds returned zero coins");
+    if (!rows.length) throw new Error(lastFeedError || "Pump.fun latest, bonding and graduated feeds returned zero coins");
     feedTokens = rows.map(coin => {
       const address = coin.mint || coin.address || coin.tokenAddress;
       if (!address || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) return null;
