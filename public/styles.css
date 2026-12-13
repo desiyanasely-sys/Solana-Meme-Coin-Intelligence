@@ -257,3 +257,5 @@
 .auth-actions button { flex:1; min-width:150px; }
 #account-auth-user { padding-top:10px; }
 #auth-message { color:var(--muted); font-size:.85rem; margin-top:12px; }
+
+.scanner-source-tabs{display:flex;gap:8px;margin:0 0 14px;padding:5px;background:#0b1320;border:1px solid var(--line);border-radius:9px;width:max-content;max-width:100%;overflow-x:auto}.scanner-source-tab{display:flex;align-items:center;gap:10px;padding:9px 13px;border:1px solid transparent;border-radius:6px;background:transparent;color:#9caac0;font:700 11px Manrope;white-space:nowrap;cursor:pointer}.scanner-source-tab b{min-width:20px;padding:3px 5px;border-radius:5px;background:#1a283b;color:#aebbd0;font:10px "DM Mono"}.scanner-source-tab.active{background:#172437;border-color:#2b3a50;color:var(--text);box-shadow:inset 0 -2px var(--green)}.scanner-source-tab.active b{background:#16372e;color:var(--green)}.small-btn:disabled{opacity:.4;cursor:not-allowed}@media(max-width:720px){.scanner-source-tabs{width:100%;gap:3px}.scanner-source-tab{flex:1;justify-content:center;padding:8px 7px;font-size:9px}}
