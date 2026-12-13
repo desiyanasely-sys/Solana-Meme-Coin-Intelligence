@@ -103,20 +103,20 @@
       </section>
 
       <section class="page" id="page-scanner">
-        <div class="toolbar"><div><h2>Early Scanner</h2><p>Token discoveries are separated by their original discovery source. A token can appear in more than one source tab.</p></div><button class="secondary-btn" id="scanner-refresh">↻ Refresh scan</button></div>
+        <div class="toolbar"><div><h2>Early Scanner</h2><p>Scanner khusus Pump.fun. Token baru dideteksi dari transaksi on-chain dan metadata diambil langsung dari Pump.fun.</p></div><button class="secondary-btn" id="scanner-refresh">↻ Refresh scan</button></div>
         <div class="scanner-source-tabs" role="tablist" aria-label="Token discovery source">
           <button class="scanner-source-tab active" type="button" data-source="pump.fun" role="tab" aria-selected="true">Pump.fun <b id="source-count-pump">0</b></button>
-          <button class="scanner-source-tab" type="button" data-source="dexscreener" role="tab" aria-selected="false">DexScreener <b id="source-count-dex">0</b></button>
-          <button class="scanner-source-tab" type="button" data-source="geckoterminal" role="tab" aria-selected="false">GeckoTerminal <b id="source-count-gecko">0</b></button>
+
+
         </div>
-        <div class="filter-row"><input id="token-search" type="search" placeholder="Search token name, symbol or mint address…"><select id="score-filter"><option value="0">All scores</option><option value="50">50% and above</option><option value="70">70% and above</option></select><select id="liquidity-filter"><option value="0">Any liquidity</option><option value="10000">$10K+ liquidity</option><option value="25000">$25K+ liquidity</option><option value="50000">$50K+ liquidity</option></select></div>
-        <div class="table-wrap"><table><thead><tr><th>TOKEN</th><th>SOURCE</th><th>PRICE</th><th>5M BUY / SELL</th><th>5M VOL</th><th>LIQUIDITY</th><th>AGE</th><th>SCORE</th><th>ACTION</th></tr></thead><tbody id="scanner-tokens"><tr><td colspan="9" class="empty">Loading scanner…</td></tr></tbody></table></div>
+        <div class="filter-row"><input id="token-search" type="search" placeholder="Search token name, symbol or mint address…"></div>
+        <div class="table-wrap"><table><thead><tr><th>TOKEN</th><th>PUMP STATUS</th><th>MARKET CAP</th><th>BONDING CURVE / POOL</th><th>CREATED</th><th>SCORE</th><th>ACTION</th></tr></thead><tbody id="scanner-tokens"><tr><td colspan="9" class="empty">Loading scanner…</td></tr></tbody></table></div>
         <article class="panel" id="persistent-watchlist-panel" style="margin-top:18px">
-          <div class="panel-heading"><div><h3>Persistent Watchlist</h3><p>Tokens retained from previous discoveries and rechecked against live market data.</p></div><div class="stat-value" id="watchlist-count">0</div></div>
+          <div class="panel-heading"><div><h3>Persistent Watchlist</h3><p>Token Pump.fun yang tetap disimpan dan diperiksa ulang melalui metadata Pump.fun.</p></div><div class="stat-value" id="watchlist-count">0</div></div>
           <div class="watchlist-summary" id="watchlist-summary">Waiting for the first scanner refresh.</div>
-          <div class="table-wrap"><table><thead><tr><th>TOKEN</th><th>PRICE</th><th>BUY PRESSURE</th><th>LIQUIDITY</th><th>SCORE</th><th>STATUS</th></tr></thead><tbody id="watchlist-rows"><tr><td colspan="6" class="empty">No retained tokens yet.</td></tr></tbody></table></div>
+          <div class="table-wrap"><table><thead><tr><th>TOKEN</th><th>MARKET CAP</th><th>PUMP STATUS</th><th>CREATED</th><th>CREATOR</th><th>STATUS</th></tr></thead><tbody id="watchlist-rows"><tr><td colspan="6" class="empty">No retained tokens yet.</td></tr></tbody></table></div>
         </article>
-        <div class="notice">Source tabs reflect where each token was discovered: Pump.fun on-chain create transactions, DexScreener discovery feeds, and GeckoTerminal new-pool listings. A token may appear in multiple tabs if multiple sources independently discover it. Pump.fun tokens without a DEX pair remain visible with a pending-market status. Scores use available market data and are not a guarantee of future performance.</div>
+        <div class="notice">Discovery hanya menggunakan Pump.fun melalui transaksi program on-chain dan metadata Pump.fun. Token tetap ditampilkan meskipun belum memiliki PumpSwap pool. Data harga, volume, dan buy pressure tidak akan direkayasa saat belum tersedia.</div>
       </section>
 
       <section class="page" id="page-signals">
@@ -229,7 +229,7 @@
         </article>
         <article class="panel"><h3>Cloud sync</h3><p>Your paper balance, open positions, trade journal, and Auto Engine settings are backed up to your private Supabase account. Each account can only access its own data.</p><p class="muted">Your existing browser data is uploaded the first time you sign in if your cloud account has no saved trading data.</p></article>
       </section>
-      <footer>MARKET DATA BY DEXSCREENER · SIMULATION ONLY · NOT FINANCIAL ADVICE</footer>
+      <footer>PUMP.FUN DISCOVERY · HELIUS ON-CHAIN INDEXING · SIMULATION ONLY · NOT FINANCIAL ADVICE</footer>
     </main>
   </div>
   <div class="toast" id="toast"></div>
