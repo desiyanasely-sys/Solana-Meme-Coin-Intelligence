@@ -282,7 +282,15 @@ $("project-copy-contract").addEventListener("click",async()=>{if(!activeProjectA
 function positionValue(pos) { const t = tokens.find(x => x.address === pos.mint); return t?.priceUsd || pos.lastPrice || pos.avgPrice; }
 function positionPnl(pos) { const price = positionValue(pos); return (price - pos.avgPrice) * pos.quantity - pos.entryFees; }
 function totalEquity() { return account.cash + account.positions.reduce((sum,p) => sum + positionValue(p) * p.quantity, 0); }
+function renderLivePaperBalance() {
+  const equity=totalEquity(), balance=$("live-paper-equity"), cash=$("live-paper-cash");
+  if(balance) balance.textContent=money(equity);
+  if(cash) cash.textContent=`Cash ${money(account.cash)}`;
+  const chip=$("live-paper-balance");
+  if(chip) chip.classList.toggle("is-negative",equity<Number(account.initialBalance||STARTING_BALANCE));
+}
 function renderDashboard() {
+  renderLivePaperBalance();
   const openPnl = account.positions.reduce((s,p) => s + positionPnl(p), 0);
   $("dash-balance").textContent = money(totalEquity());
   $("dash-open").textContent = account.positions.length;
@@ -330,6 +338,7 @@ function renderDashboard() {
   $("dash-recent-activity").innerHTML = recent.map(item => `<div class="dash-activity-row"><span class="activity-dot ${item.tone}"></span><div><b>${esc(item.label)}</b><small>${esc(item.detail)}</small></div></div>`).join("") || '<div class="empty">No recent trades or notable signals yet.</div>';
 }
 function renderPaper() {
+  renderLivePaperBalance();
   $("paper-balance").textContent = money(account.cash);
   $("open-positions").innerHTML = account.positions.map(pos => {
     const price = positionValue(pos), pnl = positionPnl(pos), value = price * pos.quantity;
