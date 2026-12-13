@@ -1,6 +1,12 @@
 const $ = (id) => document.getElementById(id);
 const STORE_KEY = "smci-paper-account-v1";
 const STARTING_BALANCE = 10000;
+const SUPABASE_URL = "https://kkyvjpxvugtbpfozejby.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_mxxpcrNBkgiL55lzslkEAA_xKviRfYg";
+const authClient = window.supabase?.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+let authUser = null;
+let cloudSyncTimer = null;
+let cloudSyncInProgress = false;
 let tokens = [];
 let lastTokensUpdatedAt = null;
 let tokenDataIsStale = false;
@@ -17,7 +23,89 @@ function loadAccount() {
   } catch {}
   return { initialBalance: STARTING_BALANCE, cash: STARTING_BALANCE, positions: [], trades: [], settings: { fee: 0.5, slippage: 1 }, autoConfig: { amount: 25, maxPositions: 3, maxDaily: 5 }, autoState: { enabled: false, lastScanAt: null, lastMessage: "Engine is OFF." } };
 }
-function saveAccount() { localStorage.setItem(STORE_KEY, JSON.stringify(account)); }
+function saveAccount() {
+  localStorage.setItem(STORE_KEY, JSON.stringify(account));
+  if (authUser && authClient) {
+    clearTimeout(cloudSyncTimer);
+    cloudSyncTimer = setTimeout(syncAccountToCloud, 900);
+  }
+}
+async function syncAccountToCloud() {
+  if (!authUser || !authClient || cloudSyncInProgress) return;
+  cloudSyncInProgress = true;
+  try {
+    const payload = { user_id: authUser.id, account_state: account, updated_at: new Date().toISOString() };
+    const { error } = await authClient.from("paper_account_snapshots").upsert(payload, { onConflict: "user_id" });
+    if (error) throw error;
+    setAuthMessage("Cloud sync active · last saved " + new Date().toLocaleTimeString());
+  } catch (error) {
+    setAuthMessage("Cloud sync failed: " + error.message);
+  } finally { cloudSyncInProgress = false; }
+}
+async function loadAccountFromCloud(user) {
+  if (!authClient || !user) return;
+  setAuthMessage("Loading your cloud trading data…");
+  try {
+    const { data, error } = await authClient.from("paper_account_snapshots").select("account_state").eq("user_id", user.id).maybeSingle();
+    if (error) throw error;
+    if (data?.account_state && Array.isArray(data.account_state.positions) && Array.isArray(data.account_state.trades)) {
+      account = data.account_state;
+      account.autoConfig ||= { amount: 25, maxPositions: 3, maxDaily: 5 };
+      account.autoState ||= { enabled: false, lastScanAt: null, lastMessage: "Engine is OFF." };
+      localStorage.setItem(STORE_KEY, JSON.stringify(account));
+      renderDashboard(); renderPaper(); renderJournal(); renderSettings(); renderAutoEngine();
+      setAuthMessage("Cloud sync active · your saved trading data has been loaded.");
+    } else {
+      await syncAccountToCloud();
+      setAuthMessage("Cloud backup created from this browser's existing paper trading data.");
+    }
+  } catch (error) { setAuthMessage("Cloud sync error: " + error.message); }
+}
+function setAuthMessage(message) {
+  const el = $("auth-message");
+  if (el) el.textContent = message;
+  const status = $("account-auth-status");
+  if (status) status.textContent = authUser ? "Signed in as " + authUser.email + " · " + message : message;
+}
+function renderAuthState() {
+  const signedIn = !!authUser;
+  if ($("account-auth-form")) $("account-auth-form").hidden = signedIn;
+  if ($("account-auth-user")) $("account-auth-user").hidden = !signedIn;
+  if ($("auth-user-email")) $("auth-user-email").textContent = authUser?.email || "";
+  if ($("account-auth-status")) $("account-auth-status").textContent = signedIn ? "Signed in as " + authUser.email + " · Cloud sync enabled." : "Not signed in. Your data is currently saved only in this browser.";
+}
+async function initAuth() {
+  if (!authClient) { setAuthMessage("Supabase client could not load. Local browser storage remains active."); return; }
+  const { data } = await authClient.auth.getSession();
+  authUser = data.session?.user || null;
+  renderAuthState();
+  if (authUser) await loadAccountFromCloud(authUser);
+  authClient.auth.onAuthStateChange((event, session) => {
+    const nextUser = session?.user || null;
+    const changed = nextUser?.id !== authUser?.id;
+    authUser = nextUser;
+    renderAuthState();
+    if (changed && authUser) setTimeout(() => loadAccountFromCloud(authUser), 0);
+    if (!authUser) setAuthMessage("Signed out. Changes will remain on this browser until you sign in again.");
+  });
+}
+$("auth-sign-in")?.addEventListener("click", async () => {
+  const email = $("auth-email").value.trim(), password = $("auth-password").value;
+  if (!email || !password) return setAuthMessage("Enter your email and password.");
+  const { error } = await authClient.auth.signInWithPassword({ email, password });
+  setAuthMessage(error ? error.message : "Signed in. Loading cloud data…");
+});
+$("auth-sign-up")?.addEventListener("click", async () => {
+  const email = $("auth-email").value.trim(), password = $("auth-password").value;
+  if (!email || password.length < 8) return setAuthMessage("Enter a valid email and a password with at least 8 characters.");
+  const { data, error } = await authClient.auth.signUp({ email, password });
+  if (error) return setAuthMessage(error.message);
+  setAuthMessage(data.session ? "Account created. Cloud sync is being enabled…" : "Account created. Check your email to confirm the address, then sign in.");
+});
+$("auth-sign-out")?.addEventListener("click", async () => {
+  const { error } = await authClient.auth.signOut();
+  setAuthMessage(error ? error.message : "Signed out.");
+});
 function money(n) { return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: n < 1 ? 6 : 2 }).format(Number(n || 0)); }
 function compact(n) { return Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 }).format(Number(n || 0)); }
 function pct(n) { return `${Number(n || 0).toFixed(1)}%`; }
@@ -27,7 +115,7 @@ function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;"
 function nav(page) {
   document.querySelectorAll(".page").forEach(el => el.classList.toggle("active", el.id === `page-${page}`));
   document.querySelectorAll(".nav-item").forEach(el => el.classList.toggle("active", el.dataset.page === page));
-  const titles = { dashboard:"Dashboard", scanner:"Early Scanner", project:"Project Details", signals:"Early Signal Intelligence", paper:"Paper Trading", journal:"Trading Journal", risk:"Token Risk Analysis", settings:"Settings" };
+  const titles = { dashboard:"Dashboard", scanner:"Early Scanner", project:"Project Details", signals:"Early Signal Intelligence", paper:"Paper Trading", journal:"Trading Journal", risk:"Token Risk Analysis", settings:"Settings", account:"Account / Login" };
   $("page-title").textContent = titles[page] || "Dashboard";
   if (page === "signals") renderEarlySignals();
   if (page === "risk") renderTokenRisk();
@@ -677,6 +765,7 @@ async function init() {
   $("fee-setting").value = account.settings.fee;
   $("slippage-setting").value = account.settings.slippage;
   renderDashboard(); renderPaper(); renderJournal(); renderSettings(); renderAutoEngine();
+  await initAuth();
   await loadTokens();
   setInterval(loadTokens, 60000);
 }
