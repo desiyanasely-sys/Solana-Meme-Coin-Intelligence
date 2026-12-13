@@ -344,8 +344,12 @@ async function discoverTokens(env) {
   // Always merge the independent on-chain discovery registry so a temporary
   // Pump.fun feed outage cannot leave the scanner blank.
   let heliusMints = [];
-  try { heliusMints = await discoverPumpMints(env, statuses); }
-  catch (error) { statuses.heliusDiscovery = { ok: false, error: error.message }; }
+  if (feedTokens.length === 0) {
+    try { heliusMints = await discoverPumpMints(env, statuses); }
+    catch (error) { statuses.heliusDiscovery = { ok: false, error: error.message }; }
+  } else {
+    statuses.heliusDiscovery = { ok: true, skipped: true, note: "Latest Pump.fun feed returned tokens; on-chain fallback not needed for this scan." };
+  }
   const mintMap = new Map(feedTokens.map(token => [token.address, token]));
   for (const item of heliusMints) {
     const mint = item.tokenAddress;
