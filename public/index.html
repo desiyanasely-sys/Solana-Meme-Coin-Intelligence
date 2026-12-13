@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090d16">
+  <meta name="description" content="Solana meme coin early scanner and paper trading simulator.">
+  <title>Solana Meme Coin Intelligence</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#" data-page="dashboard">
+        <span class="brand-mark">M</span>
+        <span><b>MEME INTEL</b><small>SOLANA TERMINAL</small></span>
+      </a>
+      <div class="side-label">WORKSPACE</div>
+      <nav class="nav">
+        <button class="nav-item active" data-page="dashboard"><span>▦</span> Dashboard</button>
+        <button class="nav-item" data-page="scanner"><span>⌕</span> Early Scanner <i id="nav-count">—</i></button>
+        <button class="nav-item" data-page="paper"><span>⇄</span> Paper Trading</button>
+        <button class="nav-item" data-page="journal"><span>▤</span> Trading Journal</button>
+        <button class="nav-item" data-page="settings"><span>⚙</span> Settings</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="connection"><span class="pulse"></span><span id="connection-label">Connecting to market data</span></div>
+        <small>V0.1.0 · SIMULATION ONLY</small>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div><div class="eyebrow">SOLANA / MEME COIN RESEARCH</div><h1 id="page-title">Dashboard</h1></div>
+        <div class="top-actions"><span class="market-pill"><span class="pulse"></span> LIVE DATA</span><button class="icon-button" id="refresh-btn" title="Refresh data">↻</button></div>
+      </header>
+
+      <section class="page active" id="page-dashboard">
+        <div class="welcome-row"><div><h2>Find the move before the crowd.</h2><p>Early accumulation signals, on-chain context and risk-aware paper trading.</p></div><button class="primary-btn" data-goto="scanner">Open scanner <span>→</span></button></div>
+        <div class="stats-grid">
+          <article class="stat-card"><span>VIRTUAL BALANCE</span><strong id="dash-balance">$10,000.00</strong><small>Starting capital: $10,000</small></article>
+          <article class="stat-card"><span>OPEN POSITIONS</span><strong id="dash-open">0</strong><small>Paper trades currently active</small></article>
+          <article class="stat-card"><span>UNREALIZED P&amp;L</span><strong id="dash-pnl">$0.00</strong><small>Marked against latest available price</small></article>
+          <article class="stat-card"><span>EARLY CANDIDATES</span><strong id="dash-candidates">—</strong><small>Provisional scanner candidates</small></article>
+        </div>
+        <div class="section-heading"><div><h3>Highest scoring tokens</h3><p>Latest Solana token profiles and liquidity pairs</p></div><button class="text-btn" data-goto="scanner">View scanner →</button></div>
+        <div class="table-wrap"><table><thead><tr><th>TOKEN</th><th>PRICE</th><th>5M BUY PRESSURE</th><th>LIQUIDITY</th><th>SCORE</th><th>STATUS</th></tr></thead><tbody id="dashboard-tokens"><tr><td colspan="6" class="empty">Loading market data…</td></tr></tbody></table></div>
+        <div class="notice"><b>Data integrity:</b> scores are provisional. Unique buyer growth, smart-money wallet labels and holder growth are not yet included; do not interpret a provisional score as a verified buy recommendation.</div>
+      </section>
+
+      <section class="page" id="page-scanner">
+        <div class="toolbar"><div><h2>Early Scanner</h2><p>New Solana tokens ranked by observable market activity.</p></div><button class="secondary-btn" id="scanner-refresh">↻ Refresh scan</button></div>
+        <div class="filter-row"><input id="token-search" type="search" placeholder="Search token name, symbol or mint address…"><select id="score-filter"><option value="0">All scores</option><option value="50">50% and above</option><option value="70">70% and above</option></select><select id="liquidity-filter"><option value="0">Any liquidity</option><option value="10000">$10K+ liquidity</option><option value="25000">$25K+ liquidity</option><option value="50000">$50K+ liquidity</option></select></div>
+        <div class="table-wrap"><table><thead><tr><th>TOKEN</th><th>PRICE</th><th>5M BUY / SELL</th><th>5M VOL</th><th>LIQUIDITY</th><th>AGE</th><th>SCORE</th><th>ACTION</th></tr></thead><tbody id="scanner-tokens"><tr><td colspan="8" class="empty">Loading scanner…</td></tr></tbody></table></div>
+        <div class="notice">Scanner source: DexScreener public endpoints. The scanner currently evaluates transaction pressure, volume acceleration, liquidity, early price movement, token-pair age and boost presence. It does not yet verify wallet independence or holder distribution.</div>
+      </section>
+
+      <section class="page" id="page-paper">
+        <div class="toolbar"><div><h2>Paper Trading</h2><p>Practice entries and exits with a virtual US dollar balance. No wallet connection or real transactions.</p></div><div class="balance-chip"><span>AVAILABLE BALANCE</span><b id="paper-balance">$10,000.00</b></div></div>
+        <div class="paper-grid">
+          <article class="panel trade-form"><h3>Open / Add position</h3>
+            <label>Solana token mint address<input id="trade-mint" placeholder="Paste token mint address"></label>
+            <label>Token symbol / name<input id="trade-symbol" placeholder="e.g. BONK"></label>
+            <label>Current token price (USD)<input id="trade-price" type="number" min="0.000000000001" step="any" placeholder="Fetch from scanner or enter price"></label>
+            <div class="quick-amounts"><button data-amount="25">$25</button><button data-amount="50">$50</button><button data-amount="100">$100</button><button data-amount="250">$250</button></div>
+            <label>Buy amount (USD)<input id="trade-amount" type="number" min="1" step="any" value="100"></label>
+            <div class="form-two"><label>Fee (%)<input id="fee-setting" type="number" min="0" max="5" step="0.05" value="0.50"></label><label>Slippage (%)<input id="slippage-setting" type="number" min="0" max="20" step="0.1" value="1.00"></label></div>
+            <button class="primary-btn full" id="buy-btn">BUY · PAPER TRADE</button>
+            <p class="form-hint">Buy orders use the entered price plus simulated slippage and fees. Repeated buys average into the same open token position.</p>
+          </article>
+          <article class="panel"><div class="panel-heading"><div><h3>Open positions</h3><p>Live mark-to-market using latest scanner prices when available.</p></div></div><div id="open-positions" class="position-list"><div class="empty">No open positions yet.</div></div></article>
+        </div>
+        <div class="notice">Paper trading data is saved in this browser on this device using local storage. It is not synced across devices or users. Browser storage clearing will erase the simulation history; export your journal from the Journal page before clearing data.</div>
+      </section>
+
+      <section class="page" id="page-journal">
+        <div class="toolbar"><div><h2>Trading Journal</h2><p>Every simulated buy and sell, including fees and realized P&amp;L.</p></div><button class="secondary-btn" id="export-journal">↓ Export CSV</button></div>
+        <div class="stats-grid compact"><article class="stat-card"><span>CLOSED TRADES</span><strong id="journal-closed">0</strong></article><article class="stat-card"><span>WIN RATE</span><strong id="journal-winrate">0%</strong></article><article class="stat-card"><span>REALIZED P&amp;L</span><strong id="journal-realized">$0.00</strong></article><article class="stat-card"><span>TOTAL FEES</span><strong id="journal-fees">$0.00</strong></article></div>
+        <div class="table-wrap"><table><thead><tr><th>TIME</th><th>TYPE</th><th>TOKEN</th><th>PRICE</th><th>QUANTITY</th><th>FEE</th><th>REALIZED P&amp;L</th></tr></thead><tbody id="journal-rows"><tr><td colspan="7" class="empty">No trades recorded yet.</td></tr></tbody></table></div>
+      </section>
+
+      <section class="page" id="page-settings">
+        <div class="toolbar"><div><h2>Settings</h2><p>Paper account and scanner thresholds.</p></div></div>
+        <div class="settings-grid">
+          <article class="panel"><h3>Paper account</h3><label>Starting virtual balance (USD)<input id="starting-balance" type="number" min="100" step="100" value="10000"></label><label>Default fee (%)<input id="default-fee" type="number" min="0" max="5" step="0.05" value="0.50"></label><label>Default slippage (%)<input id="default-slippage" type="number" min="0" max="20" step="0.1" value="1"></label><button class="secondary-btn full" id="save-settings">Save settings</button></article>
+          <article class="panel"><h3>Scanner rules (provisional)</h3><div class="rule-row"><span>Minimum liquidity for candidate</span><b>$10,000</b></div><div class="rule-row"><span>Minimum 5m transactions</span><b>8</b></div><div class="rule-row"><span>Minimum buy pressure</span><b>20%</b></div><div class="rule-row"><span>Minimum normalized score</span><b>70 / 100</b></div><div class="notice">These are initial research thresholds, not backtested optimal values. Three on-chain dimensions remain unconnected.</div></article>
+          <article class="panel danger-panel"><h3>Reset paper account</h3><p>Delete open positions, trade history and reset the virtual balance. This cannot be undone.</p><button class="danger-btn" id="reset-account">Reset simulation data</button></article>
+        </div>
+      </section>
+      <footer>MARKET DATA BY DEXSCREENER · SIMULATION ONLY · NOT FINANCIAL ADVICE</footer>
+    </main>
+  </div>
+  <div class="toast" id="toast"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>
