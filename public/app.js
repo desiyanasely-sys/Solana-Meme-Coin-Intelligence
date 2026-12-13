@@ -223,7 +223,7 @@ function mergeDiscoveredTokensIntoWatchlist(discovered) {
 }
 async function refreshPersistentWatchlist() {
   account.watchlist ||= [];
-  const watched = account.watchlist.slice(0,150);
+  const watched = account.watchlist.slice(0,30);
   for (let i = 0; i < watched.length; i += 5) {
     await Promise.all(watched.slice(i, i + 5).map(async item => {
       try {
@@ -254,7 +254,7 @@ async function refreshPersistentWatchlist() {
   renderPersistentWatchlist();
 }
 async function loadTokens() {
-  $("connection-label").textContent = "Loading live market data";
+  $("connection-label").textContent = "Loading Pump.fun scanner";
   $("scanner-tokens").innerHTML = '<tr><td colspan="8" class="empty">Loading scanner…</td></tr>';
   try {
     const response = await fetch("/api/tokens", { cache: "no-store" });
@@ -272,7 +272,7 @@ async function loadTokens() {
     const signalStatus = $("signal-data-status");
     if (signalStatus) { signalStatus.hidden = true; signalStatus.textContent = ""; }
     if (tokens.length) {
-      $("connection-label").textContent = response.ok ? "Market data connected" : "Market data partial";
+      $("connection-label").textContent = response.ok ? "Pump.fun connected" : "Pump.fun partial";
       $("nav-count").textContent = tokens.length;
       renderTokenTables();
       await refreshPositionMarks();
@@ -296,12 +296,12 @@ async function loadTokens() {
       signalStatus.hidden = false;
       signalStatus.textContent = `DATA SINYAL LAMA — refresh market gagal. Menampilkan snapshot terakhir (${time}). Jangan anggap ini sinyal live.`;
     }
-    $("connection-label").textContent = "Market data unavailable";
+    $("connection-label").textContent = "Pump.fun unavailable";
     const message = error?.name === "TypeError"
       ? "Network request failed. Check connection and retry."
       : (error.message || "Unknown scanner error");
     $("scanner-tokens").innerHTML = `<tr><td colspan="9" class="empty">${esc(message)} · Retry refresh.</td></tr>`;
-    notify("Could not refresh market data");
+    notify("Could not refresh Pump.fun scanner");
   }
 }
 function renderPersistentWatchlist() {
