@@ -225,7 +225,10 @@ function collectPumpCreateMints(tx) {
     const rawMint = Array.isArray(instruction.accounts) ? instruction.accounts[0] : null;
     const mint = typeof rawMint === "number" ? accountKeys[rawMint] :
       (typeof rawMint === "string" ? rawMint : (rawMint?.pubkey?.toString?.() || rawMint?.pubkey));
-    if (mint && createdMints.has(mint) && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) found.add(mint);
+    // The official Pump.fun IDL defines account 0 as the newly-created mint
+    // for both Create and CreateV2. Do not require postTokenBalances: newly
+    // initialized mints can be absent from that optional RPC balance array.
+    if (mint && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) found.add(mint);
   }
   return [...found];
 }
