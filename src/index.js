@@ -334,10 +334,12 @@ async function discoverPumpMints(env, statuses) {
     const completed = new Set();
     let transactionErrors = 0;
     let mintsAdded = 0;
+    const debug = { pumpProgramTransactions: 0, createDiscriminatorMatches: 0, createLogMatches: 0, postTokenBalanceMints: 0, parserMints: 0, errorSamples: [] };
 
     for (const result of txs) {
       if (result.error) {
         transactionErrors++;
+        if (debug.errorSamples.length < 5) debug.errorSamples.push(String(result.error).slice(0, 180));
         continue; // retry transient failures on the next scan
       }
       const tx = result.tx;
@@ -349,9 +351,23 @@ async function discoverPumpMints(env, statuses) {
       }
       completed.add(result.signature);
       if (tx.meta.err) continue;
-      // Do not depend on log text: successful Pump.fun transactions may omit decoded Create logs.
+      const msg = tx.transaction?.message || {};
+      const keys = (msg.accountKeys || []).map(key => typeof key === "string" ? key : (key?.pubkey?.toString?.() || key?.pubkey));
+      const loaded = tx.meta?.loadedAddresses || {};
+      const allKeys = [...keys, ...(loaded.writable || []), ...(loaded.readonly || [])];
+      const allInstructions = [...(msg.instructions || []), ...((tx.meta?.innerInstructions || []).flatMap(group => group.instructions || []))];
+      const pumpInstructions = allInstructions.filter(ix => {
+        const pid = ix?.programId?.toString?.() || ix?.programId || (Number.isInteger(ix?.programIdIndex) ? allKeys[ix.programIdIndex] : null);
+        return pid === PUMP_FUN_PROGRAM_ID;
+      });
+      if (pumpInstructions.length) debug.pumpProgramTransactions++;
+      if (pumpInstructions.some(ix => ["24,30,200,40,5,28,7,119","214,144,76,236,95,139,49,180"].includes(decodeBase58Bytes(String(ix.data || "")).slice(0,8).join(",")) || /^create(?:_v2)?$/i.test(String(ix.parsed?.type || "")))) debug.createDiscriminatorMatches++;
+      if ((tx.meta?.logMessages || []).some(line => line.includes("Program log: Instruction: Create"))) debug.createLogMatches++;
+      debug.postTokenBalanceMints += (tx.meta?.postTokenBalances || []).filter(balance => String(balance?.mint || "").endsWith("pump")).length;
+      const parsedMints = collectPumpCreateMints(tx);
+      debug.parserMints += parsedMints.length;
       // Raw instruction discriminators are the authoritative Create/CreateV2 signal.
-      for (const created of collectPumpCreateMints(tx)) {
+      for (const created of parsedMints) {
         const mint = created.tokenAddress;
         const previous = retained.get(mint);
         retained.set(mint, {
@@ -391,6 +407,7 @@ async function discoverPumpMints(env, statuses) {
       pendingSignatures: remaining.length,
       mintsFoundThisScan: mintsAdded,
       retainedMints: retainedList.length,
+      debug,
       method: "V2 clean registry; Pump.fun Create/CreateV2 IDL account[0] mint validation"
     };
     return retainedList.slice(0, 300);
