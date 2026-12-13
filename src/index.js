@@ -168,12 +168,17 @@ async function discoverTokens() {
         const base = included.get(`token:${baseId}`) || {};
         const quote = included.get(`token:${quoteId}`) || {};
         const address = base.address || (baseId ? baseId.replace(/^solana_/, "") : "");
-        if (!address || !base.symbol) continue;
+        // Some GeckoTerminal responses omit included token attributes even when
+        // the relationship ID is present. Recover a display symbol from pool name.
+        const poolBaseName = String(a.name || "").split("/")[0].trim();
+        const symbol = base.symbol || poolBaseName || "";
+        const tokenName = base.name || symbol;
+        if (!address || !symbol) continue;
         const tx = a.transactions || {};
         const vol = a.volume_usd || {};
         const changes = a.price_change_percentage || {};
         const pair = {
-          baseToken: { address, name: base.name || base.symbol, symbol: base.symbol },
+          baseToken: { address, name: tokenName, symbol },
           quoteToken: { address: quote.address || "", name: quote.name || "", symbol: quote.symbol || "" },
           pairAddress: a.address || pool.id,
           dexId: rel.dex?.data?.id || "geckoterminal",
