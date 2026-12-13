@@ -474,20 +474,48 @@ export default {
             helius: { configured: Boolean(env.HELIUS_API_KEY) },
             providers: {}
           };
-          const checks = [
-            ["pumpFun", async () => {
-              const result = await fetchProviderJson(env, "pump-diagnostics", "https://frontend-api-v3.pump.fun/coins?offset=0&limit=5&sort=created_timestamp&order=DESC&includeNsfw=false", { ttlSeconds: 20, timeoutMs: 12000 });
-              const rows = Array.isArray(result.data) ? result.data : (Array.isArray(result.data?.coins) ? result.data.coins : []);
-              return { count: rows.length, sample: rows.slice(0, 3).map(coin => ({ mint: coin.mint || coin.address || null, name: coin.name || null, symbol: coin.symbol || null, created_timestamp: coin.created_timestamp || null })), cache: result.cache };
-            }],
-            ["helius", async () => ({ configured: Boolean(env.HELIUS_API_KEY), role: "optional on-chain enrichment; not required for latest Pump.fun feed" })]
+          const probes = [
+            ["latest", "https://frontend-api-v3.pump.fun/coins/latest"],
+            ["bonding", "https://frontend-api-v3.pump.fun/coins?offset=0&limit=5&sort=created_timestamp&order=DESC&includeNsfw=false&complete=false"],
+            ["graduated", "https://frontend-api-v3.pump.fun/coins?offset=0&limit=5&sort=created_timestamp&order=DESC&includeNsfw=false&complete=true"],
+            ["mintMetadataExample", null]
           ];
-          await Promise.all(checks.map(async ([name, check]) => {
-            try { diagnostics.providers[name] = { ok: true, ...(await check()) }; }
-            catch (error) { diagnostics.providers[name] = { ok: false, error: error.message }; }
+          await Promise.all(probes.filter(([, endpoint]) => endpoint).map(async ([name, endpoint]) => {
+            try {
+              const result = await fetchProviderJson(env, "pump-diag-" + name, endpoint, {
+                ttlSeconds: 15,
+                timeoutMs: 10000,
+                headers: { accept: "application/json", "user-agent": "Mozilla/5.0 (compatible; MemeIntel/1.0)", referer: "https://pump.fun/", origin: "https://pump.fun" }
+              });
+              const payload = result.data;
+              const rows = Array.isArray(payload) ? payload : (Array.isArray(payload?.coins) ? payload.coins : (Array.isArray(payload?.data) ? payload.data : []));
+              diagnostics.providers[name] = {
+                ok: rows.length > 0,
+                httpData: true,
+                count: rows.length,
+                cache: result.cache,
+                sample: rows.slice(0, 2).map(coin => ({
+                  mint: coin.mint || coin.address || null,
+                  name: coin.name || null,
+                  symbol: coin.symbol || null,
+                  complete: coin.complete ?? null,
+                  bonding_curve: coin.bonding_curve || null,
+                  pump_swap_pool: coin.pump_swap_pool || null
+                }))
+              };
+            } catch (error) {
+              diagnostics.providers[name] = { ok: false, error: error.message };
+            }
           }));
+          const retained = env.PUMP_STATE ? await env.PUMP_STATE.get("pump:retained", "json").catch(() => []) : [];
+          diagnostics.helius.retainedMintCount = Array.isArray(retained) ? retained.length : 0;
+          diagnostics.helius.retainedMintSample = Array.isArray(retained) ? retained.slice(0, 5).map(item => ({
+            mint: item.tokenAddress,
+            firstSeenAt: item.firstSeenAt,
+            signature: item.signature
+          })) : [];
           diagnostics.ok = Object.values(diagnostics.providers).some(provider => provider.ok);
-          return json(diagnostics, diagnostics.ok ? 200 : 502);
+          return json(diagnostics, 200);
         }
         if (url.pathname === "/api/tokens") {
           // Share one short-lived result across page refreshes to avoid repeatedly
