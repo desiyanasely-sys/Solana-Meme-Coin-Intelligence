@@ -52,7 +52,8 @@ function scorePair(pair) {
     scorePercent: Math.round(score / coverage * 100),
     candidate,
     metrics: {
-      buyPressure: Number((pressure * 100).toFixed(1)),
+      buyPressure: total ? Number((buys / total * 100).toFixed(1)) : 0,
+      netBuyPressure: Number((pressure * 100).toFixed(1)),
       buys5m: buys,
       sells5m: sells,
       volume5m,
