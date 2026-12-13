@@ -335,7 +335,7 @@ function tokenRow(token, scanner = false) {
   const m = token.metrics;
   const logo = token.logo ? `<img src="${esc(token.logo)}" alt="" loading="lazy" onerror="this.remove()">` : esc((token.symbol || "?").slice(0,2));
   const status = token.candidate ? '<span class="tag">EARLY CANDIDATE*</span>' : '<span class="tag watch">WATCH</span>';
-  const action = `<button class="small-btn" data-trade="${esc(token.address)}" ${token.marketAvailable === false ? "disabled title=\\"Waiting for DEX market\\"" : ""}>Paper BUY</button>`;
+  const action = `<button class="small-btn" data-trade="${esc(token.address)}" ${token.marketAvailable === false ? 'disabled title="Waiting for DEX market"' : ""}>Paper BUY</button>`;
   if (!scanner) return `<tr><td data-label="TOKEN"><div class="token-cell"><span class="token-avatar">${logo}</span><span><b class="token-name">${esc(token.symbol)}</b><small class="token-sub">${esc(token.name)}</small></span></div></td><td>${money(token.priceUsd)}</td><td class="${m.buyPressure >= 0 ? "positive" : "negative"}">${pct(m.buyPressure)}</td><td>${money(m.liquidityUsd)}</td><td data-label="SCANNER SCORE" class="score">${token.scorePercent}%</td><td>${status}</td></tr>`;
   const sourceLabel = (token.discoverySources || [token.discoverySource || "dexscreener"]).map(source => source === "pump.fun" ? "Pump.fun" : source === "geckoterminal" ? "GeckoTerminal" : "DexScreener").join(" + ");
   const marketLabel = token.marketAvailable === false ? '<span class="tag watch">NO DEX PAIR</span>' : esc(sourceLabel);
