@@ -249,7 +249,7 @@ async function discoverPumpMints(env, statuses) {
     const batch = queue.slice(0, 25);
     const txs = await Promise.all(batch.map(signature =>
       heliusRpc(env, "getTransaction", [signature, {
-        encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 0
+        encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 1
       }]).then(tx => ({ signature, tx })).catch(error => ({ signature, error: error.message }))
     ));
 
@@ -671,7 +671,7 @@ export default {
               const sampleSignature = Array.isArray(pending) && pending.length ? pending[0] : signatures[0]?.signature;
               let transaction = { checked: false };
               if (sampleSignature) {
-                const tx = await heliusRpc(env, "getTransaction", [sampleSignature, { encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 0 }]);
+                const tx = await heliusRpc(env, "getTransaction", [sampleSignature, { encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 1 }]);
                 const logs = tx?.meta?.logMessages || [];
                 const message = tx?.transaction?.message;
                 const instructions = [...(message?.instructions || []), ...((tx?.meta?.innerInstructions || []).flatMap(group => group.instructions || []))];
