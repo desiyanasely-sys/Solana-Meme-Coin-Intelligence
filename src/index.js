@@ -7,6 +7,34 @@ function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
 }
 
+async function fetchProviderJson(env, cacheKey, url, options = {}) {
+  const ttlSeconds = options.ttlSeconds || 300;
+  const kv = env.PUMP_STATE;
+  const key = `provider-cache:${cacheKey}`;
+  let cached = null;
+  if (kv) {
+    try { cached = await kv.get(key, "json"); } catch {}
+    if (cached?.data && Date.now() - Number(cached.cachedAt || 0) < ttlSeconds * 1000) {
+      return { data: cached.data, cache: "fresh" };
+    }
+  }
+  try {
+    const response = await fetch(url, {
+      headers: options.headers || { accept: "application/json", "user-agent": "Solana-Meme-Coin-Intelligence/0.3" },
+      signal: AbortSignal.timeout(options.timeoutMs || 9000)
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (kv) {
+      try { await kv.put(key, JSON.stringify({ cachedAt: Date.now(), data }), { expirationTtl: 86400 }); } catch {}
+    }
+    return { data, cache: "miss" };
+  } catch (error) {
+    if (cached?.data) return { data: cached.data, cache: "stale", staleError: error.message };
+    throw error;
+  }
+}
+
 async function getJson(url) {
   const response = await fetch(url, {
     headers: { "accept": "application/json", "user-agent": "Solana-Meme-Coin-Intelligence/0.1" },
@@ -71,13 +99,12 @@ function scorePair(pair) {
   };
 }
 
-async function readFeed(name, url, statuses) {
+async function readFeed(name, url, statuses, env) {
   try {
-    const response = await fetch(url, { headers: { accept: "application/json", "user-agent": "Solana-Meme-Coin-Intelligence/0.2" }, signal: AbortSignal.timeout(9000) });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const data = await response.json();
+    const result = await fetchProviderJson(env, `feed-${name}`, url, { ttlSeconds: 300 });
+    const data = result.data;
     const list = Array.isArray(data) ? data : (Array.isArray(data?.pairs) ? data.pairs : []);
-    statuses[name] = { ok: true, count: list.length };
+    statuses[name] = { ok: true, count: list.length, cache: result.cache, ...(result.staleError ? { warning: result.staleError } : {}) };
     return list;
   } catch (error) {
     statuses[name] = { ok: false, error: error.message };
@@ -344,7 +371,7 @@ async function discoverTokens(env) {
     ["topBoosts", "https://api.dexscreener.com/token-boosts/top/v1"],
     ["communityTakeovers", "https://api.dexscreener.com/community-takeovers/latest/v1"]
   ];
-  const lists = await Promise.all(feeds.map(([name, url]) => readFeed(name, url, statuses)));
+  const lists = await Promise.all(feeds.map(([name, url]) => readFeed(name, url, statuses, env)));
   const candidates = new Map();
   const discoverySourcesByMint = new Map();
   const addDiscoverySource = (mint, source) => {
@@ -368,8 +395,8 @@ async function discoverTokens(env) {
   // Fallback discovery via public pair search if the profile/boost feeds return no Solana mints.
   if (!candidates.size) {
     const fallback = await Promise.all([
-      readFeed("searchSOL", "https://api.dexscreener.com/latest/dex/search?q=SOL", statuses),
-      readFeed("searchPUMP", "https://api.dexscreener.com/latest/dex/search?q=PUMP", statuses)
+      readFeed("searchSOL", "https://api.dexscreener.com/latest/dex/search?q=SOL", statuses, env),
+      readFeed("searchPUMP", "https://api.dexscreener.com/latest/dex/search?q=PUMP", statuses, env)
     ]);
     for (const list of fallback) for (const pair of list) {
       if (pair.chainId !== "solana") continue;
@@ -383,11 +410,9 @@ async function discoverTokens(env) {
   let pairs = [];
   if (addresses.length) {
     try {
-      const response = await fetch(`https://api.dexscreener.com/tokens/v1/solana/${addresses.join(",")}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(9000) });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json();
-      pairs = Array.isArray(data) ? data : [];
-      statuses.tokenPairs = { ok: true, count: pairs.length };
+      const result = await fetchProviderJson(env, `token-pairs-${addresses.slice().sort().join("-")}`, `https://api.dexscreener.com/tokens/v1/solana/${addresses.join(",")}`, { ttlSeconds: 180 });
+      pairs = Array.isArray(result.data) ? result.data : [];
+      statuses.tokenPairs = { ok: true, count: pairs.length, cache: result.cache, ...(result.staleError ? { warning: result.staleError } : {}) };
     } catch (error) {
       statuses.tokenPairs = { ok: false, error: error.message };
     }
@@ -426,12 +451,12 @@ async function discoverTokens(env) {
   // Independent GeckoTerminal discovery feed; do not hide it when DexScreener has results.
   {
     try {
-      const response = await fetch("https://api.geckoterminal.com/api/v2/networks/solana/new_pools?page=1&include=base_token,quote_token,dex", {
+      const geckoResult = await fetchProviderJson(env, "gecko-solana-new-pools", "https://api.geckoterminal.com/api/v2/networks/solana/new_pools?page=1&include=base_token,quote_token,dex", {
+        ttlSeconds: 300,
         headers: { accept: "application/json;version=20230203", "user-agent": "MemeIntel/1.0" },
-        signal: AbortSignal.timeout(10000)
+        timeoutMs: 10000
       });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const payload = await response.json();
+      const payload = geckoResult.data;
       const included = new Map((payload.included || []).map(item => [`${item.type}:${item.id}`, item.attributes || {}]));
       const gtTokens = [];
       for (const pool of (payload.data || [])) {
@@ -474,7 +499,7 @@ async function discoverTokens(env) {
           logo: base.image_url || null, ...scorePair(pair)
         });
       }
-      statuses.geckoTerminal = { ok: true, count: gtTokens.length };
+      statuses.geckoTerminal = { ok: true, count: gtTokens.length, cache: geckoResult.cache, ...(geckoResult.staleError ? { warning: geckoResult.staleError } : {}) };
       const byAddress = new Map(tokens.map(token => [token.address, token]));
       for (const geckoToken of gtTokens) {
         const existing = byAddress.get(geckoToken.address);
@@ -644,16 +669,12 @@ export default {
               return { signatures: Array.isArray(result) ? result.length : 0 };
             }],
             ["dexScreener", async () => {
-              const response = await fetch("https://api.dexscreener.com/token-profiles/latest/v1", { headers: { accept: "application/json" }, signal: AbortSignal.timeout(7000) });
-              if (!response.ok) throw new Error("HTTP " + response.status);
-              const data = await response.json();
-              return { items: Array.isArray(data) ? data.length : 0 };
+              const result = await fetchProviderJson(env, "feed-latestProfiles", "https://api.dexscreener.com/token-profiles/latest/v1", { ttlSeconds: 300 });
+              return { items: Array.isArray(result.data) ? result.data.length : 0, cache: result.cache, ...(result.staleError ? { warning: result.staleError } : {}) };
             }],
             ["geckoTerminal", async () => {
-              const response = await fetch("https://api.geckoterminal.com/api/v2/networks/solana/new_pools?page=1&include=base_token,quote_token", { headers: { accept: "application/json;version=20230203" }, signal: AbortSignal.timeout(7000) });
-              if (!response.ok) throw new Error("HTTP " + response.status);
-              const data = await response.json();
-              return { pools: Array.isArray(data.data) ? data.data.length : 0 };
+              const result = await fetchProviderJson(env, "gecko-solana-new-pools", "https://api.geckoterminal.com/api/v2/networks/solana/new_pools?page=1&include=base_token,quote_token,dex", { ttlSeconds: 300, headers: { accept: "application/json;version=20230203", "user-agent": "MemeIntel/1.0" } });
+              return { pools: Array.isArray(result.data?.data) ? result.data.data.length : 0, cache: result.cache, ...(result.staleError ? { warning: result.staleError } : {}) };
             }]
           ];
           await Promise.all(checks.map(async ([name, check]) => {
