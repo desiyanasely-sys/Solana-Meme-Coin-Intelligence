@@ -18,10 +18,11 @@ function loadAccount() {
     if (saved && Array.isArray(saved.positions) && Array.isArray(saved.trades)) {
       saved.autoConfig ||= { amount: 25, maxPositions: 3, maxDaily: 5 };
       saved.autoState ||= { enabled: false, lastScanAt: null, lastMessage: "Engine is OFF." };
+      saved.watchlist ||= [];
       return saved;
     }
   } catch {}
-  return { initialBalance: STARTING_BALANCE, cash: STARTING_BALANCE, positions: [], trades: [], settings: { fee: 0.5, slippage: 1 }, autoConfig: { amount: 25, maxPositions: 3, maxDaily: 5 }, autoState: { enabled: false, lastScanAt: null, lastMessage: "Engine is OFF." } };
+  return { initialBalance: STARTING_BALANCE, cash: STARTING_BALANCE, positions: [], trades: [], watchlist: [], settings: { fee: 0.5, slippage: 1 }, autoConfig: { amount: 25, maxPositions: 3, maxDaily: 5 }, autoState: { enabled: false, lastScanAt: null, lastMessage: "Engine is OFF." } };
 }
 function saveAccount() {
   localStorage.setItem(STORE_KEY, JSON.stringify(account));
@@ -52,6 +53,7 @@ async function loadAccountFromCloud(user) {
       account = data.account_state;
       account.autoConfig ||= { amount: 25, maxPositions: 3, maxDaily: 5 };
       account.autoState ||= { enabled: false, lastScanAt: null, lastMessage: "Engine is OFF." };
+      account.watchlist ||= [];
       localStorage.setItem(STORE_KEY, JSON.stringify(account));
       renderDashboard(); renderPaper(); renderJournal(); renderSettings(); renderAutoEngine();
       setAuthMessage("Cloud sync active · your saved trading data has been loaded.");
@@ -205,6 +207,34 @@ async function refreshPositionMarks() {
     if (pos.tp1Hit && price <= Number(pos.breakEvenStop || pos.avgPrice)) closePosition(pos.mint, 100, 'break-even stop after TP1');
   }
 }
+function mergeDiscoveredTokensIntoWatchlist(discovered) {
+  account.watchlist ||= [];
+  const now = new Date().toISOString();
+  const byMint = new Map(account.watchlist.map(item => [item.address, item]));
+  for (const token of discovered) {
+    const previous = byMint.get(token.address);
+    byMint.set(token.address, { ...(previous || {}), ...token, firstSeenAt: previous?.firstSeenAt || now, lastSeenAt: now, lastMarketUpdateAt: now, marketAvailable: true });
+  }
+  account.watchlist = [...byMint.values()].sort((a,b) => new Date(b.lastSeenAt || 0) - new Date(a.lastSeenAt || 0)).slice(0,300);
+  saveAccount();
+}
+async function refreshPersistentWatchlist() {
+  account.watchlist ||= [];
+  const watched = account.watchlist.slice(0,150);
+  for (let i = 0; i < watched.length; i += 5) {
+    await Promise.all(watched.slice(i, i + 5).map(async item => {
+      try {
+        const response = await fetch(`/api/watchlist/${encodeURIComponent(item.address)}`, { cache: "no-store" });
+        if (!response.ok) { item.marketAvailable = false; item.lastRefreshError = response.status === 404 ? "No active market pair" : "Market refresh failed"; return; }
+        const data = await response.json();
+        if (!data?.token?.priceUsd || !(data.token.priceUsd > 0)) { item.marketAvailable = false; return; }
+        const index = account.watchlist.findIndex(x => x.address === item.address);
+        if (index >= 0) account.watchlist[index] = { ...item, ...data.token, firstSeenAt: item.firstSeenAt, lastSeenAt: item.lastSeenAt, lastMarketUpdateAt: data.updatedAt, marketAvailable: true };
+      } catch { item.marketAvailable = false; item.lastRefreshError = "Network refresh failed"; }
+    }));
+  }
+  saveAccount();
+}
 async function loadTokens() {
   $("connection-label").textContent = "Loading live market data";
   $("scanner-tokens").innerHTML = '<tr><td colspan="8" class="empty">Loading scanner…</td></tr>';
@@ -216,6 +246,8 @@ async function loadTokens() {
 
     // Keep usable results visible even when the provider reports a partial failure.
     tokens = Array.isArray(data.tokens) ? data.tokens : [];
+    mergeDiscoveredTokensIntoWatchlist(tokens);
+    await refreshPersistentWatchlist();
     lastTokensUpdatedAt = data.updatedAt || new Date().toISOString();
     tokenDataIsStale = false;
     const signalStatus = $("signal-data-status");
@@ -634,7 +666,8 @@ async function runAutoTradingScan() {
     state.lastMessage = `Maximum open auto positions reached (${cfg.maxPositions}).`;
     saveAccount(); renderAutoEngine(); return;
   }
-  const eligible = tokens.map(token => ({ token, signals: deriveEarlySignals(token), risk: analyzeTokenRisk(token) }))
+  const monitoredTokens = (account.watchlist || []).filter(token => token.marketAvailable !== false && Number(token.priceUsd) > 0);
+  const eligible = monitoredTokens.map(token => ({ token, signals: deriveEarlySignals(token), risk: analyzeTokenRisk(token) }))
     .filter(({token,signals,risk}) => {
       const names = signals.signals.map(s => s.name);
       const m = token.metrics || {};
@@ -656,7 +689,7 @@ async function runAutoTradingScan() {
     })
     .sort((a,b) => Number(b.token.scorePercent || 0) - Number(a.token.scorePercent || 0));
   if (!eligible.length) {
-    state.lastMessage = "Scan complete: no token passed every entry and risk rule. No trade opened.";
+    state.lastMessage = `Scan complete: monitoring ${monitoredTokens.length} retained tokens; none passed every entry and risk rule.`;
     saveAccount(); renderAutoEngine(); return;
   }
   const slots = Math.max(0, cfg.maxPositions - account.positions.filter(p => p.autoManaged).length);
