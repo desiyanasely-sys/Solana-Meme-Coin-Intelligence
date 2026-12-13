@@ -264,6 +264,25 @@ function collectPumpCreateMints(tx) {
       uri: parsedInfo.uri || uri || null
     });
   }
+  // Helius jsonParsed may omit raw Pump instruction fields. Accept a fallback mint
+  // only when the Pump program was invoked, execution logs explicitly report Create,
+  // and the transaction's post-token balances contain a Pump mint.
+  const pumpInvoked = instructions.some(instruction => {
+    const programId = instruction?.programId?.toString?.() || instruction?.programId ||
+      (Number.isInteger(instruction?.programIdIndex) ? accountKeys[instruction.programIdIndex] : null);
+    return programId === PUMP_FUN_PROGRAM_ID;
+  });
+  const createLogged = (tx.meta?.logMessages || []).some(line =>
+    /Program log: Instruction: Create(?:V2)?\\b/i.test(line)
+  );
+  if (pumpInvoked && createLogged) {
+    for (const balance of (tx.meta?.postTokenBalances || [])) {
+      const mint = balance?.mint;
+      if (typeof mint !== "string" || !mint.endsWith("pump") ||
+          !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) continue;
+      if (!found.has(mint)) found.set(mint, { tokenAddress: mint, name: null, symbol: null, uri: null });
+    }
+  }
   return [...found.values()];
 }
 async function discoverPumpMints(env, statuses) {
