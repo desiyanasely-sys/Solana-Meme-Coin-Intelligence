@@ -30,6 +30,34 @@ function nav(page) {
 document.querySelectorAll("[data-page]").forEach(el => el.addEventListener("click", e => { e.preventDefault(); nav(el.dataset.page); }));
 document.querySelectorAll("[data-goto]").forEach(el => el.addEventListener("click", () => nav(el.dataset.goto)));
 
+async function refreshPositionMarks() {
+  for (const pos of account.positions) {
+    const listed = tokens.find(t => t.address === pos.mint);
+    if (listed?.priceUsd > 0) {
+      pos.lastPrice = listed.priceUsd;
+      continue;
+    }
+    try {
+      const response = await fetch(`/api/token/${encodeURIComponent(pos.mint)}`);
+      if (!response.ok) continue;
+      const data = await response.json();
+      const best = (data.pairs || []).filter(p => Number(p.priceUsd) > 0).sort((a,b) => Number(b.liquidity?.usd || 0) - Number(a.liquidity?.usd || 0))[0];
+      if (best) pos.lastPrice = Number(best.priceUsd);
+    } catch {}
+  }
+  saveAccount();
+  const triggered = [...account.positions].filter(pos => {
+    const price = positionValue(pos);
+    return (pos.takeProfitPct > 0 && price >= pos.avgPrice * (1 + pos.takeProfitPct / 100)) ||
+      (pos.stopLossPct > 0 && price <= pos.avgPrice * (1 - pos.stopLossPct / 100));
+  });
+  for (const pos of triggered) {
+    const price = positionValue(pos);
+    const reason = pos.takeProfitPct > 0 && price >= pos.avgPrice * (1 + pos.takeProfitPct / 100) ? "take profit" : "stop loss";
+    closePosition(pos.mint, 100, reason);
+  }
+}
+
 async function loadTokens() {
   $("connection-label").textContent = "Loading live market data";
   $("dashboard-tokens").innerHTML = '<tr><td colspan="6" class="empty">Loading market data…</td></tr>';
@@ -42,6 +70,7 @@ async function loadTokens() {
     $("connection-label").textContent = "Market data connected";
     $("nav-count").textContent = tokens.length;
     renderTokenTables();
+    await refreshPositionMarks();
     renderDashboard();
     renderPaper();
   } catch (error) {
@@ -98,7 +127,7 @@ function renderPaper() {
   $("paper-balance").textContent = money(account.cash);
   $("open-positions").innerHTML = account.positions.map(pos => {
     const price = positionValue(pos), pnl = positionPnl(pos), value = price * pos.quantity;
-    return `<div class="position-card"><div class="position-top"><b>${esc(pos.symbol)}</b><span class="${pnl >= 0 ? "positive" : "negative"}">${money(pnl)} (${pct(pos.avgPrice ? pnl / (pos.avgPrice * pos.quantity) * 100 : 0)})</span></div><small class="token-sub">${shortAddress(pos.mint)} · ${pos.entries.length} entries</small><div class="position-metrics"><span>Avg entry <b>${money(pos.avgPrice)}</b></span><span>Mark <b>${money(price)}</b></span><span>Value <b>${money(value)}</b></span></div><div class="position-actions"><button data-sell="25" data-mint="${esc(pos.mint)}">Sell 25%</button><button data-sell="50" data-mint="${esc(pos.mint)}">Sell 50%</button><button class="sell-all" data-sell="100" data-mint="${esc(pos.mint)}">Sell 100%</button></div></div>`;
+    return `<div class="position-card"><div class="position-top"><b>${esc(pos.symbol)}</b><span class="${pnl >= 0 ? "positive" : "negative"}">${money(pnl)} (${pct(pos.avgPrice ? pnl / (pos.avgPrice * pos.quantity) * 100 : 0)})</span></div><small class="token-sub">${shortAddress(pos.mint)} · ${pos.entries.length} entries</small><div class="position-metrics"><span>Avg entry <b>${money(pos.avgPrice)}</b></span><span>Mark <b>${money(price)}</b></span><span>Value <b>${money(value)}</b></span></div><div class="position-metrics"><span>TP <b class="positive">${money(pos.avgPrice * (1 + (pos.takeProfitPct || 30) / 100))}</b></span><span>SL <b class="negative">${money(pos.avgPrice * (1 - (pos.stopLossPct || 15) / 100))}</b></span><span>Targets <b>${pos.takeProfitPct || 30}% / -${pos.stopLossPct || 15}%</b></span></div><div class="position-actions"><button data-sell="25" data-mint="${esc(pos.mint)}">Sell 25%</button><button data-sell="50" data-mint="${esc(pos.mint)}">Sell 50%</button><button class="sell-all" data-sell="100" data-mint="${esc(pos.mint)}">Sell 100%</button></div></div>`;
   }).join("") || '<div class="empty">No open positions yet. Select a token from the scanner or enter a mint address.</div>';
   document.querySelectorAll("[data-sell]").forEach(btn => btn.addEventListener("click", () => closePosition(btn.dataset.mint, Number(btn.dataset.sell))));
   renderDashboard();
@@ -107,13 +136,16 @@ function openPosition() {
   const mint = $("trade-mint").value.trim(), symbol = $("trade-symbol").value.trim().toUpperCase() || "TOKEN";
   const price = Number($("trade-price").value), amount = Number($("trade-amount").value);
   const feeRate = Number($("fee-setting").value) / 100, slipRate = Number($("slippage-setting").value) / 100;
+  const takeProfitPct = Number($("tp-setting").value), stopLossPct = Number($("sl-setting").value);
+  if (!(takeProfitPct > 0) || !(stopLossPct > 0) || stopLossPct >= 100) return notify("Enter valid take-profit and stop-loss percentages");
   if (mint.length < 32 || mint.length > 44) return notify("Enter a valid Solana mint address");
   if (!(price > 0) || !(amount > 0)) return notify("Enter a valid token price and buy amount");
   const fillPrice = price * (1 + slipRate), fee = amount * feeRate, total = amount + fee;
   if (total > account.cash) return notify("Insufficient virtual balance");
   const quantity = amount / fillPrice;
   let pos = account.positions.find(p => p.mint === mint);
-  if (!pos) { pos = { mint, symbol, quantity: 0, avgPrice: 0, entryFees: 0, entries: [], lastPrice: price }; account.positions.push(pos); }
+  if (!pos) { pos = { mint, symbol, quantity: 0, avgPrice: 0, entryFees: 0, entries: [], lastPrice: price, takeProfitPct, stopLossPct }; account.positions.push(pos); }
+  pos.takeProfitPct = takeProfitPct; pos.stopLossPct = stopLossPct;
   const previousCost = pos.avgPrice * pos.quantity;
   pos.quantity += quantity;
   pos.avgPrice = (previousCost + amount) / pos.quantity;
@@ -125,7 +157,7 @@ function openPosition() {
   saveAccount(); renderPaper(); renderJournal(); renderDashboard();
   notify(`Paper BUY recorded: ${symbol}`);
 }
-function closePosition(mint, percentToSell) {
+function closePosition(mint, percentToSell, autoReason = "") {
   const index = account.positions.findIndex(p => p.mint === mint);
   if (index < 0) return;
   const pos = account.positions[index], marketPrice = positionValue(pos);
@@ -140,7 +172,7 @@ function closePosition(mint, percentToSell) {
   account.trades.unshift({ time: new Date().toISOString(), type: "SELL", mint, symbol: pos.symbol, price: fillPrice, quantity, fee, realized, amount: gross });
   if (pos.quantity <= 1e-12) account.positions.splice(index, 1);
   saveAccount(); renderPaper(); renderJournal(); renderDashboard();
-  notify(`Paper SELL recorded: ${pos.symbol} · P&L ${money(realized)}`);
+  notify(autoReason ? `Auto ${autoReason}: ${pos.symbol} · P&L ${money(realized)}` : `Paper SELL recorded: ${pos.symbol} · P&L ${money(realized)}`);
 }
 function renderJournal() {
   const sells = account.trades.filter(t => t.type === "SELL");
