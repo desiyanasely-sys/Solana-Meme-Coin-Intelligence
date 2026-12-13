@@ -318,7 +318,7 @@ async function discoverPumpMints(env, statuses) {
       return true;
     });
 
-    const batch = queue.slice(0, 25);
+    const batch = queue.slice(0, 50);
     const txs = await Promise.all(batch.map(signature =>
       heliusRpc(env, "getTransaction", [signature, {
         encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 1
@@ -340,9 +340,15 @@ async function discoverPumpMints(env, statuses) {
         transactionErrors++;
         continue; // retry transient failures on the next scan
       }
-      completed.add(result.signature);
       const tx = result.tx;
-      if (!tx?.meta || tx.meta.err) continue;
+      // Keep signatures pending when Helius returns null or an incomplete transaction;
+      // only retire a signature after receiving a complete transaction response.
+      if (!tx?.meta) {
+        transactionErrors++;
+        continue;
+      }
+      completed.add(result.signature);
+      if (tx.meta.err) continue;
       // Do not depend on log text: successful Pump.fun transactions may omit decoded Create logs.
       // Raw instruction discriminators are the authoritative Create/CreateV2 signal.
       for (const created of collectPumpCreateMints(tx)) {
