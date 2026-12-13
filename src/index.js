@@ -505,8 +505,23 @@ export default {
         if (url.pathname.startsWith("/api/token/")) {
           const address = url.pathname.split("/").pop();
           if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) return json({ error: "Invalid Solana mint address" }, 400);
+
+          // Cache successful per-mint pair lookups to reduce DexScreener requests.
+          const cache = caches.default;
+          const cacheKey = new Request(`${url.origin}/__cache/project-pairs-v1/${address}`);
+          const cached = await cache.match(cacheKey);
+          if (cached) {
+            const headers = new Headers(cached.headers);
+            headers.set("x-project-cache", "HIT");
+            return new Response(cached.body, { status: cached.status, headers });
+          }
+
           const pairs = await getJson(`https://api.dexscreener.com/token-pairs/v1/solana/${address}`);
-          return json({ ok: true, pairs });
+          const response = new Response(JSON.stringify({ ok: true, pairs }), {
+            headers: { ...JSON_HEADERS, "cache-control": "public, max-age=120", "x-project-cache": "MISS" }
+          });
+          await cache.put(cacheKey, response.clone());
+          return response;
         }
         return json({ error: "API route not found" }, 404);
       } catch (error) {
