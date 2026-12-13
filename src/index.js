@@ -217,7 +217,7 @@ async function discoverPumpMints(env, statuses) {
       if (seen.has(signature)) return false;
       seen.add(signature);
       return true;
-    }).slice(-1000);
+    });
 
     const batch = queue.slice(0, 25);
     const txs = await Promise.all(batch.map(signature =>
