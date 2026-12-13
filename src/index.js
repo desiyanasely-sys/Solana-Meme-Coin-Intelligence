@@ -70,73 +70,98 @@ function scorePair(pair) {
   };
 }
 
-async function discoverTokens() {
-  const [profiles, boosts] = await Promise.all([
-    getJson("https://api.dexscreener.com/token-profiles/latest/v1").catch(() => []),
-    getJson("https://api.dexscreener.com/token-boosts/latest/v1").catch(() => [])
-  ]);
-  const map = new Map();
-  for (const item of [...(Array.isArray(profiles) ? profiles : []), ...(Array.isArray(boosts) ? boosts : [])]) {
-    if (item.chainId !== "solana" || !item.tokenAddress) continue;
-    if (!map.has(item.tokenAddress)) map.set(item.tokenAddress, item);
+async function readFeed(name, url, statuses) {
+  try {
+    const response = await fetch(url, { headers: { accept: "application/json", "user-agent": "Solana-Meme-Coin-Intelligence/0.2" }, signal: AbortSignal.timeout(9000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    const list = Array.isArray(data) ? data : (Array.isArray(data?.pairs) ? data.pairs : []);
+    statuses[name] = { ok: true, count: list.length };
+    return list;
+  } catch (error) {
+    statuses[name] = { ok: false, error: error.message };
+    return [];
   }
-  const addresses = [...map.keys()].slice(0, 30);
-  if (!addresses.length) return [];
-  const pairs = await getJson(`https://api.dexscreener.com/tokens/v1/solana/${addresses.join(",")}`);
-  const best = new Map();
-  for (const pair of Array.isArray(pairs) ? pairs : []) {
-    if (pair.chainId !== "solana" || !pair.baseToken?.address || !pair.quoteToken?.address) continue;
-    const baseAddress = pair.baseToken.address;
-    const quoteAddress = pair.quoteToken.address;
-    const address = map.has(baseAddress) ? baseAddress : map.has(quoteAddress) ? quoteAddress : null;
-    if (!address) continue;
-    const targetIsBase = address === baseAddress;
-    const token = targetIsBase ? pair.baseToken : pair.quoteToken;
-    const nativePrice = Number(pair.priceNative || 0);
-    const targetPrice = targetIsBase ? Number(pair.priceUsd || 0) : (nativePrice > 0 ? Number(pair.priceUsd || 0) / nativePrice : 0);
-    const normalizedTxns = targetIsBase ? pair.txns : Object.fromEntries(Object.entries(pair.txns || {}).map(([period, value]) => [period, { buys: Number(value?.sells || 0), sells: Number(value?.buys || 0) }]));
-    const normalizedChanges = targetIsBase ? pair.priceChange : Object.fromEntries(Object.entries(pair.priceChange || {}).map(([period, value]) => [period, Number(value) === -100 ? 0 : (-Number(value) / (1 + Number(value) / 100))]));
-    const normalized = {
-      ...pair,
-      baseToken: token,
-      priceUsd: targetPrice,
-      txns: normalizedTxns,
-      priceChange: normalizedChanges,
-      marketCap: targetIsBase ? pair.marketCap : null,
-      fdv: targetIsBase ? pair.fdv : null
-    };
-    const current = best.get(address);
-    if (!current || Number(pair.liquidity?.usd || 0) > Number(current.liquidity?.usd || 0)) best.set(address, normalized);
-  }
-  return [...best.entries()].map(([address, pair]) => {
-    const scored = scorePair(pair);
-    return {
-      address,
-      name: pair.baseToken.name || "Unknown",
-      symbol: pair.baseToken.symbol || "—",
-      pairAddress: pair.pairAddress,
-      dexId: pair.dexId,
-      url: pair.url,
-      priceUsd: Number(pair.priceUsd || 0),
-      marketCap: Number(pair.marketCap || pair.fdv || 0),
-      fdv: Number(pair.fdv || 0),
-      logo: pair.info?.imageUrl || null,
-      ...scored
-    };
-  }).sort((a, b) => b.scorePercent - a.scorePercent);
 }
 
+async function discoverTokens() {
+  const statuses = {};
+  const feeds = [
+    ["latestProfiles", "https://api.dexscreener.com/token-profiles/latest/v1"],
+    ["latestBoosts", "https://api.dexscreener.com/token-boosts/latest/v1"],
+    ["topBoosts", "https://api.dexscreener.com/token-boosts/top/v1"],
+    ["communityTakeovers", "https://api.dexscreener.com/community-takeovers/latest/v1"]
+  ];
+  const lists = await Promise.all(feeds.map(([name, url]) => readFeed(name, url, statuses)));
+  const candidates = new Map();
+  for (const list of lists) for (const item of list) {
+    if (item.chainId === "solana" && item.tokenAddress) candidates.set(item.tokenAddress, item);
+  }
+
+  // Fallback discovery via public pair search if the profile/boost feeds return no Solana mints.
+  if (!candidates.size) {
+    const fallback = await Promise.all([
+      readFeed("searchSOL", "https://api.dexscreener.com/latest/dex/search?q=SOL", statuses),
+      readFeed("searchPUMP", "https://api.dexscreener.com/latest/dex/search?q=PUMP", statuses)
+    ]);
+    for (const list of fallback) for (const pair of list) {
+      if (pair.chainId !== "solana") continue;
+      if (pair.baseToken?.address) candidates.set(pair.baseToken.address, { tokenAddress: pair.baseToken.address, chainId: "solana" });
+      if (pair.quoteToken?.address) candidates.set(pair.quoteToken.address, { tokenAddress: pair.quoteToken.address, chainId: "solana" });
+    }
+  }
+
+  const addresses = [...candidates.keys()].slice(0, 30);
+  let pairs = [];
+  if (addresses.length) {
+    try {
+      const response = await fetch(`https://api.dexscreener.com/tokens/v1/solana/${addresses.join(",")}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(9000) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      pairs = Array.isArray(data) ? data : [];
+      statuses.tokenPairs = { ok: true, count: pairs.length };
+    } catch (error) {
+      statuses.tokenPairs = { ok: false, error: error.message };
+    }
+  } else statuses.tokenPairs = { ok: false, error: "No Solana mint addresses returned by discovery feeds." };
+
+  const best = new Map();
+  for (const pair of pairs) {
+    if (pair.chainId !== "solana" || !pair.baseToken?.address || !pair.quoteToken?.address) continue;
+    const base = pair.baseToken.address, quote = pair.quoteToken.address;
+    const address = candidates.has(base) ? base : candidates.has(quote) ? quote : null;
+    if (!address) continue;
+    const isBase = address === base;
+    const token = isBase ? pair.baseToken : pair.quoteToken;
+    const nativePrice = Number(pair.priceNative || 0);
+    const priceUsd = isBase ? Number(pair.priceUsd || 0) : (nativePrice > 0 ? Number(pair.priceUsd || 0) / nativePrice : 0);
+    const txns = isBase ? pair.txns : Object.fromEntries(Object.entries(pair.txns || {}).map(([k,v]) => [k,{buys:Number(v?.sells||0),sells:Number(v?.buys||0)}]));
+    const normalized = { ...pair, baseToken: token, priceUsd, txns };
+    const previous = best.get(address);
+    if (!previous || Number(pair.liquidity?.usd||0) > Number(previous.liquidity?.usd||0)) best.set(address, normalized);
+  }
+
+  const tokens = [...best.entries()].map(([address,pair]) => ({
+    address, name: pair.baseToken.name || "Unknown", symbol: pair.baseToken.symbol || "—",
+    pairAddress: pair.pairAddress, dexId: pair.dexId, url: pair.url,
+    priceUsd: Number(pair.priceUsd||0), marketCap: Number(pair.marketCap||pair.fdv||0),
+    fdv: Number(pair.fdv||0), logo: pair.info?.imageUrl || null, ...scorePair(pair)
+  })).sort((a,b)=>b.scorePercent-a.scorePercent);
+
+  return { tokens, sourceStatus: statuses };
+}
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/")) {
       try {
         if (url.pathname === "/api/health") {
-          return json({ ok: true, app: "Solana Meme Coin Intelligence", version: "0.1.0", provider: "DexScreener" });
+          return json({ ok: true, app: "Solana Meme Coin Intelligence", version: "0.2.0", provider: "DexScreener" });
         }
         if (url.pathname === "/api/tokens") {
-          const tokens = await discoverTokens();
-          return json({ ok: true, tokens, updatedAt: new Date().toISOString(), source: "DexScreener", note: "Discovery is limited to DexScreener latest profile/boost feeds and listed pairs, not every new Pump.fun mint. Scores are provisional; unique buyers, smart money and holder growth require a separate on-chain data integration." });
+          const result = await discoverTokens();
+          const allFailed = Object.values(result.sourceStatus).every(s => !s.ok);
+          return json({ ok: !allFailed, tokens: result.tokens, sourceStatus: result.sourceStatus, updatedAt: new Date().toISOString(), source: "DexScreener", note: "Uses DexScreener profiles, boosts, community takeovers and pair-search fallback. This is not a complete Pump.fun bonding-curve mint stream. Unique buyers, smart money and holder growth are not yet verified." }, allFailed ? 502 : 200);
         }
         if (url.pathname.startsWith("/api/token/")) {
           const address = url.pathname.split("/").pop();
