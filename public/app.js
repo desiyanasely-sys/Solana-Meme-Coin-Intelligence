@@ -2,6 +2,8 @@ const $ = (id) => document.getElementById(id);
 const STORE_KEY = "smci-paper-account-v1";
 const STARTING_BALANCE = 10000;
 let tokens = [];
+let lastTokensUpdatedAt = null;
+let tokenDataIsStale = false;
 let account = loadAccount();
 
 function loadAccount() {
@@ -71,6 +73,10 @@ async function loadTokens() {
 
     // Keep usable results visible even when the provider reports a partial failure.
     tokens = Array.isArray(data.tokens) ? data.tokens : [];
+    lastTokensUpdatedAt = data.updatedAt || new Date().toISOString();
+    tokenDataIsStale = false;
+    const signalStatus = $("signal-data-status");
+    if (signalStatus) { signalStatus.hidden = true; signalStatus.textContent = ""; }
     if (tokens.length) {
       $("connection-label").textContent = response.ok ? "Market data connected" : "Market data partial";
       $("nav-count").textContent = tokens.length;
@@ -88,6 +94,13 @@ async function loadTokens() {
     const detail = failedSources.length ? failedSources.join(" · ") : (data.error || `HTTP ${response.status}`);
     throw new Error(detail || "No tokens returned by market data provider");
   } catch (error) {
+    tokenDataIsStale = tokens.length > 0;
+    const signalStatus = $("signal-data-status");
+    if (signalStatus && tokenDataIsStale) {
+      const time = lastTokensUpdatedAt ? new Date(lastTokensUpdatedAt).toLocaleString() : "waktu tidak diketahui";
+      signalStatus.hidden = false;
+      signalStatus.textContent = `DATA SINYAL LAMA — refresh market gagal. Menampilkan snapshot terakhir (${time}). Jangan anggap ini sinyal live.`;
+    }
     $("connection-label").textContent = "Market data unavailable";
     const message = error?.name === "TypeError"
       ? "Network request failed. Check connection and retry."
@@ -157,6 +170,8 @@ function deriveEarlySignals(token) {
 
 function renderEarlySignals() {
   if (!$("signal-rows")) return;
+  const signalStatus = $("signal-data-status");
+  if (signalStatus && tokenDataIsStale) signalStatus.hidden = false;
   const rows = tokens.map(token => ({ token, analysis: deriveEarlySignals(token) }));
   const count = name => rows.filter(row => row.analysis.signals.some(signal => signal.name === name)).length;
   $("signal-accumulation").textContent = count("EARLY ACCUMULATION");
