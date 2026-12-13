@@ -142,6 +142,7 @@ function tokenRow(token, scanner = false) {
 function renderTokenTables() {
   filterScanner();
   renderEarlySignals();
+  renderTokenRisk();
 }
 
 function deriveEarlySignals(token) {
