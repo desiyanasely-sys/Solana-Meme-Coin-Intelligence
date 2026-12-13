@@ -85,15 +85,33 @@ async function discoverTokens() {
   const pairs = await getJson(`https://api.dexscreener.com/tokens/v1/solana/${addresses.join(",")}`);
   const best = new Map();
   for (const pair of Array.isArray(pairs) ? pairs : []) {
-    if (pair.chainId !== "solana" || !pair.baseToken?.address) continue;
-    const address = pair.baseToken.address;
+    if (pair.chainId !== "solana" || !pair.baseToken?.address || !pair.quoteToken?.address) continue;
+    const baseAddress = pair.baseToken.address;
+    const quoteAddress = pair.quoteToken.address;
+    const address = map.has(baseAddress) ? baseAddress : map.has(quoteAddress) ? quoteAddress : null;
+    if (!address) continue;
+    const targetIsBase = address === baseAddress;
+    const token = targetIsBase ? pair.baseToken : pair.quoteToken;
+    const nativePrice = Number(pair.priceNative || 0);
+    const targetPrice = targetIsBase ? Number(pair.priceUsd || 0) : (nativePrice > 0 ? Number(pair.priceUsd || 0) / nativePrice : 0);
+    const normalizedTxns = targetIsBase ? pair.txns : Object.fromEntries(Object.entries(pair.txns || {}).map(([period, value]) => [period, { buys: Number(value?.sells || 0), sells: Number(value?.buys || 0) }]));
+    const normalizedChanges = targetIsBase ? pair.priceChange : Object.fromEntries(Object.entries(pair.priceChange || {}).map(([period, value]) => [period, Number(value) === -100 ? 0 : (-Number(value) / (1 + Number(value) / 100))]));
+    const normalized = {
+      ...pair,
+      baseToken: token,
+      priceUsd: targetPrice,
+      txns: normalizedTxns,
+      priceChange: normalizedChanges,
+      marketCap: targetIsBase ? pair.marketCap : null,
+      fdv: targetIsBase ? pair.fdv : null
+    };
     const current = best.get(address);
-    if (!current || Number(pair.liquidity?.usd || 0) > Number(current.liquidity?.usd || 0)) best.set(address, pair);
+    if (!current || Number(pair.liquidity?.usd || 0) > Number(current.liquidity?.usd || 0)) best.set(address, normalized);
   }
-  return [...best.values()].map(pair => {
+  return [...best.entries()].map(([address, pair]) => {
     const scored = scorePair(pair);
     return {
-      address: pair.baseToken.address,
+      address,
       name: pair.baseToken.name || "Unknown",
       symbol: pair.baseToken.symbol || "—",
       pairAddress: pair.pairAddress,
