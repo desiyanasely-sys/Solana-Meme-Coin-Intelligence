@@ -45,53 +45,37 @@
       </header>
 
       <section class="page active" id="page-dashboard">
-        <div class="dashboard-welcome">
-          <div><h2>Your Solana market command center.</h2><p>Market activity, early signals and paper-trading performance in one view.</p></div>
-          <button class="primary-btn" data-goto="signals">View early signals <span>→</span></button>
+        <div class="dashboard-welcome dashboard-welcome-simple">
+          <div><h2>MEME INTEL Overview</h2><p>Market snapshot and paper-trading status.</p></div>
         </div>
-        <section class="dash-module">
-          <div class="section-heading"><div><h3>Solana Market Overview</h3><p>Live snapshot from token pairs currently tracked by MEME INTEL.</p></div><span class="data-source-label">TRACKED PAIRS</span></div>
-          <div class="stats-grid dash-market-grid">
-            <article class="stat-card"><span>TRACKED PAIRS</span><strong id="dash-market-pairs">0</strong><small>Pairs in current scanner snapshot</small></article>
-            <article class="stat-card"><span>TRACKED 5M VOLUME</span><strong id="dash-market-volume">$0</strong><small>Tracked pairs only, not all Solana</small></article>
-            <article class="stat-card"><span>AVERAGE BUY PRESSURE</span><strong id="dash-market-pressure">0%</strong><small>Across currently tracked pairs</small></article>
+        <section class="dash-module dash-simple-module">
+          <div class="section-heading"><div><h3>Market</h3><p>Latest tracked token snapshot.</p></div><button class="text-btn" data-goto="scanner">Scanner →</button></div>
+          <div class="stats-grid dash-market-grid dash-simple-grid">
+            <article class="stat-card"><span>TRACKED TOKENS</span><strong id="dash-market-pairs">0</strong></article>
+            <article class="stat-card"><span>BUY PRESSURE</span><strong id="dash-market-pressure">0%</strong></article>
             <article class="stat-card"><span>MARKET BIAS</span><strong id="dash-market-bias">—</strong><small id="dash-market-bias-note">Waiting for market data</small></article>
           </div>
         </section>
-        <section class="dash-module">
-          <div class="section-heading"><div><h3>Market Activity</h3><p>Tokens with the strongest recent buying and selling activity.</p></div><button class="text-btn" data-goto="scanner">Open scanner →</button></div>
-          <div class="dash-two-column">
-            <article class="panel dash-list-panel"><div class="panel-heading"><h3>Top Buy Pressure</h3></div><div id="dash-top-buy" class="dash-token-list"><div class="empty">Waiting for market data…</div></div></article>
-            <article class="panel dash-list-panel"><div class="panel-heading"><h3>Top Sell Pressure</h3></div><div id="dash-top-sell" class="dash-token-list"><div class="empty">Waiting for market data…</div></div></article>
+        <section class="dash-module dash-simple-module">
+          <div class="section-heading"><div><h3>Early Signals</h3><p>Current signal counts from the latest snapshot.</p></div><button class="text-btn" data-goto="signals">Open signals →</button></div>
+          <div class="stats-grid dash-simple-grid">
+            <article class="stat-card"><span>ACCUMULATION</span><strong id="dash-signal-accumulation">0</strong></article>
+            <article class="stat-card"><span>BUY PRESSURE</span><strong id="dash-signal-pressure">0</strong></article>
+            <article class="stat-card"><span>VOLUME EXPANSION</span><strong id="dash-signal-volume">0</strong></article>
+            <article class="stat-card"><span>MOMENTUM BREAKOUT</span><strong id="dash-signal-breakout">0</strong></article>
           </div>
         </section>
-        <section class="dash-module">
-          <div class="section-heading"><div><h3>Early Signal Summary</h3><p>Descriptive signals from the latest available 5-minute snapshot.</p></div><button class="text-btn" data-goto="signals">View all signals →</button></div>
-          <div class="stats-grid compact dash-signal-grid">
-            <article class="stat-card"><span>EARLY ACCUMULATION</span><strong id="dash-signal-accumulation">0</strong><small>Buy pressure + volume + liquidity</small></article>
-            <article class="stat-card"><span>INCREASING BUY PRESSURE</span><strong id="dash-signal-pressure">0</strong><small>Strong buyer imbalance</small></article>
-            <article class="stat-card"><span>VOLUME EXPANSION</span><strong id="dash-signal-volume">0</strong><small>5m volume vs 1h baseline</small></article>
-            <article class="stat-card"><span>MOMENTUM BREAKOUT</span><strong id="dash-signal-breakout">0</strong><small>Positive short-term movement</small></article>
+        <section class="dash-module dash-simple-module">
+          <div class="section-heading"><div><h3>Paper Trading</h3><p>Virtual account performance.</p></div><button class="text-btn" data-goto="paper">Open paper trading →</button></div>
+          <div class="stats-grid dash-simple-grid">
+            <article class="stat-card"><span>VIRTUAL EQUITY</span><strong id="dash-balance">$10,000.00</strong></article>
+            <article class="stat-card"><span>OPEN POSITIONS</span><strong id="dash-open">0</strong></article>
+            <article class="stat-card"><span>UNREALIZED P&amp;L</span><strong id="dash-pnl">$0.00</strong></article>
+            <article class="stat-card"><span>WIN RATE</span><strong id="dash-winrate">0%</strong><small><span id="dash-closed-trades">0</span> closed exits</small></article>
           </div>
+          <div class="dashboard-quick-links"><button class="primary-btn" data-goto="journal">View Trading Journal →</button><button class="secondary-btn" data-goto="risk">Token Risk Analysis →</button></div>
         </section>
-        <section class="dash-module">
-          <div class="section-heading"><div><h3>Paper Trading Performance</h3><p>Simulation account performance from locally saved trades.</p></div><button class="text-btn" data-goto="paper">Open paper trading →</button></div>
-          <div class="stats-grid dash-paper-grid">
-            <article class="stat-card"><span>VIRTUAL EQUITY</span><strong id="dash-balance">$10,000.00</strong><small>Cash + marked open positions</small></article>
-            <article class="stat-card"><span>OPEN POSITIONS</span><strong id="dash-open">0</strong><small>Paper trades currently active</small></article>
-            <article class="stat-card"><span>UNREALIZED P&amp;L</span><strong id="dash-pnl">$0.00</strong><small>Latest available price</small></article>
-            <article class="stat-card"><span>WIN RATE</span><strong id="dash-winrate">0%</strong><small><span id="dash-closed-trades">0</span> closed paper trades</small></article>
-          </div>
-        </section>
-        <section class="dash-module">
-          <div class="section-heading"><div><h3>Active Positions</h3><p>Open paper trades and latest mark-to-market values.</p></div><button class="text-btn" data-goto="paper">Manage positions →</button></div>
-          <div id="dash-active-positions" class="dash-position-list panel"><div class="empty">No open positions.</div></div>
-        </section>
-        <section class="dash-module">
-          <div class="section-heading"><div><h3>Recent Activity</h3><p>Latest paper-trading actions and notable current signals.</p></div><button class="text-btn" data-goto="journal">Trading journal →</button></div>
-          <div id="dash-recent-activity" class="panel dash-activity-list"><div class="empty">No recent activity yet.</div></div>
-        </section>
-        <div class="notice"><b>Data integrity:</b> Market summaries use only token pairs returned by connected discovery feeds, not the entire Solana network. Signals are descriptive, not buy/sell recommendations. Paper trading is a local simulation and does not execute real transactions.</div>
+        <div class="notice">Market data covers tracked pairs only. Signals are descriptive, not financial advice. Paper Trading is a local simulation; no real transactions are executed.</div>
       </section>
 
       <section class="page" id="page-project">
