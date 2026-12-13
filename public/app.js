@@ -581,22 +581,61 @@ function closePosition(mint, percentToSell, autoReason = "") {
   const realized = (fillPrice - pos.avgPrice) * quantity - allocatedEntryFees - fee;
   account.cash += gross - fee;
   pos.quantity -= quantity; pos.entryFees -= allocatedEntryFees;
-  account.trades.unshift({ time: new Date().toISOString(), type: "SELL", mint, symbol: pos.symbol, price: fillPrice, quantity, fee, realized, amount: gross });
+  account.trades.unshift({ time: new Date().toISOString(), type: "SELL", mint, symbol: pos.symbol, price: fillPrice, quantity, fee, realized, amount: gross, auto: pos.autoManaged === true, source: pos.autoManaged ? "AUTO ENGINE" : "MANUAL" });
   if (pos.quantity <= 1e-12) account.positions.splice(index, 1);
   saveAccount(); renderPaper(); renderJournal(); renderDashboard();
   notify(autoReason ? `Auto ${autoReason}: ${pos.symbol} · P&L ${money(realized)}` : `Paper SELL recorded: ${pos.symbol} · P&L ${money(realized)}`);
 }
 function renderJournal() {
   const sells = account.trades.filter(t => t.type === "SELL");
-  const wins = sells.filter(t => t.realized > 0).length;
-  const realized = sells.reduce((s,t) => s + t.realized, 0);
-  const fees = account.trades.reduce((s,t) => s + t.fee, 0);
+  const wins = sells.filter(t => Number(t.realized) > 0);
+  const losses = sells.filter(t => Number(t.realized) < 0);
+  const realized = sells.reduce((sum,t) => sum + Number(t.realized || 0), 0);
+  const fees = account.trades.reduce((sum,t) => sum + Number(t.fee || 0), 0);
+  const grossProfit = wins.reduce((sum,t) => sum + Number(t.realized || 0), 0);
+  const grossLoss = Math.abs(losses.reduce((sum,t) => sum + Number(t.realized || 0), 0));
+  const avg = arr => arr.length ? arr.reduce((sum,t) => sum + Number(t.realized || 0), 0) / arr.length : null;
+  const best = sells.length ? Math.max(...sells.map(t => Number(t.realized || 0))) : null;
+  const worst = sells.length ? Math.min(...sells.map(t => Number(t.realized || 0))) : null;
+  const factor = grossLoss > 0 ? grossProfit / grossLoss : (grossProfit > 0 ? Infinity : null);
   $("journal-closed").textContent = sells.length;
-  $("journal-winrate").textContent = sells.length ? pct(wins / sells.length * 100) : "0%";
+  $("journal-winrate").textContent = sells.length ? pct(wins.length / sells.length * 100) : "0%";
   $("journal-realized").textContent = money(realized);
   $("journal-realized").className = realized >= 0 ? "positive" : "negative";
   $("journal-fees").textContent = money(fees);
-  $("journal-rows").innerHTML = account.trades.map(t => `<tr><td>${new Date(t.time).toLocaleString()}</td><td class="${t.type === "BUY" ? "positive" : "negative"}">${t.type}</td><td>${esc(t.symbol)}<small class="token-sub">${shortAddress(t.mint)}</small></td><td>${money(t.price)}</td><td>${t.quantity.toLocaleString("en-US",{maximumFractionDigits:4})}</td><td>${money(t.fee)}</td><td class="${t.realized >= 0 ? "positive" : "negative"}">${t.type === "SELL" ? money(t.realized) : "—"}</td></tr>`).join("") || '<tr><td colspan="7" class="empty">No trades recorded yet.</td></tr>';
+  $("journal-profit-factor").textContent = factor === Infinity ? "∞" : factor === null ? "—" : factor.toFixed(2);
+  $("journal-avg-win").textContent = wins.length ? money(avg(wins)) : "—";
+  $("journal-avg-loss").textContent = losses.length ? money(avg(losses)) : "—";
+  $("journal-best").textContent = best === null ? "—" : money(best);
+  $("journal-worst").textContent = worst === null ? "—" : money(worst);
+  $("journal-average").textContent = sells.length ? money(realized / sells.length) : "—";
+  $("journal-gross-profit").textContent = money(grossProfit);
+  $("journal-gross-loss").textContent = money(grossLoss);
+  const starting = Number(account.initialBalance || STARTING_BALANCE);
+  $("journal-roi").textContent = starting > 0 ? pct(realized / starting * 100) : "—";
+  let equity = starting, peak = starting, maxDrawdown = 0;
+  [...sells].sort((a,b) => new Date(a.time) - new Date(b.time)).forEach(t => {
+    equity += Number(t.realized || 0); peak = Math.max(peak, equity);
+    if (peak > 0) maxDrawdown = Math.max(maxDrawdown, (peak - equity) / peak * 100);
+  });
+  $("journal-drawdown").textContent = pct(maxDrawdown);
+  $("journal-auto-sells").textContent = sells.filter(t => t.auto === true).length;
+  $("journal-manual-sells").textContent = sells.filter(t => t.auto !== true).length;
+  const byDay = new Map();
+  sells.forEach(t => { const day = new Date(t.time).toLocaleDateString("en-CA"); byDay.set(day, (byDay.get(day) || 0) + Number(t.realized || 0)); });
+  const days = [...byDay.entries()].sort((a,b) => a[0].localeCompare(b[0])).slice(-14);
+  const chart = $("journal-daily-chart");
+  if (chart) {
+    if (!days.length) chart.innerHTML = '<div class="empty">No realized results yet. Daily P&amp;L will appear after the first SELL.</div>';
+    else {
+      const maxAbs = Math.max(1, ...days.map(([,v]) => Math.abs(v)));
+      chart.innerHTML = days.map(([day,value]) => {
+        const height = Math.max(3, Math.abs(value) / maxAbs * 100);
+        return '<div class="journal-day"><div class="journal-day-value ' + (value >= 0 ? "positive" : "negative") + '">' + money(value) + '</div><div class="journal-day-track"><span class="journal-day-bar ' + (value >= 0 ? "bar-positive" : "bar-negative") + '" style="height:' + height + '%"></span></div><small>' + esc(day.slice(5)) + '</small></div>';
+      }).join("");
+    }
+  }
+  $("journal-rows").innerHTML = account.trades.map(t => '<tr><td>' + new Date(t.time).toLocaleString() + '</td><td class="' + (t.type === "BUY" ? "positive" : "negative") + '">' + t.type + '<small class="token-sub">' + (t.source === "AUTO ENGINE" || t.auto ? "AUTO ENGINE" : "MANUAL") + '</small></td><td>' + esc(t.symbol) + '<small class="token-sub">' + shortAddress(t.mint) + '</small></td><td>' + money(t.price) + '</td><td>' + t.quantity.toLocaleString("en-US",{maximumFractionDigits:4}) + '</td><td>' + money(t.fee) + '</td><td class="' + (t.realized >= 0 ? "positive" : "negative") + '">' + (t.type === "SELL" ? money(t.realized) : "—") + '</td></tr>').join("") || '<tr><td colspan="7" class="empty">No trades recorded yet.</td></tr>';
 }
 function renderSettings() {
   $("starting-balance").value = account.initialBalance;
