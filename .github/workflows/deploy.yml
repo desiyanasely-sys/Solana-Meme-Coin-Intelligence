@@ -18,6 +18,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Validate frontend JavaScript
+        run: node --check public/app.js
       - name: Install Wrangler
         run: npm install --global wrangler
       - name: Deploy Worker and static assets
