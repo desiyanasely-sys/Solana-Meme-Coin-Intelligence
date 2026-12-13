@@ -194,6 +194,10 @@ function collectPumpCreateMints(tx) {
   const found = new Set();
   const logs = tx.meta?.logMessages || [];
   if (!logs.some(line => /Instruction: Create(?:V2)?/i.test(line))) return [];
+  // Only accept mint addresses actually recorded in this transaction's
+  // post-token balances; this excludes config and authority accounts.
+  const createdMints = new Set((tx.meta?.postTokenBalances || []).map(balance => balance.mint).filter(Boolean));
+  if (!createdMints.size) return [];
   const instructions = [...(tx.transaction?.message?.instructions || []), ...((tx.meta?.innerInstructions || []).flatMap(group => group.instructions || []))];
   for (const instruction of instructions) {
     const programId = instruction?.programId?.toString?.() || instruction?.programId;
@@ -206,11 +210,12 @@ function collectPumpCreateMints(tx) {
     const accounts = Array.isArray(instruction.accounts) ? instruction.accounts : [];
     const candidates = [info.mint, info.tokenMint, accounts[0]?.pubkey || accounts[0]];
     for (const candidate of candidates) {
-      if (typeof candidate === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(candidate)) { found.add(candidate); break; }
+      if (typeof candidate === "string" && createdMints.has(candidate) && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(candidate)) { found.add(candidate); break; }
     }
   }
   return [...found];
 }
+
 async function discoverPumpMints(env, statuses) {
   if (!env.HELIUS_API_KEY) {
     statuses.heliusDiscovery = { ok: false, configured: false, error: "HELIUS_API_KEY missing" };
@@ -320,10 +325,25 @@ async function discoverTokens(env) {
   const statuses = {};
   let feedTokens = [];
   let feedError = null;
-  const feedUrl = 'https://frontend-api-v3.pump.fun/coins?offset=0&limit=50&sort=created_timestamp&order=DESC&includeNsfw=false';
+  const feedUrls = [
+    'https://frontend-api-v3.pump.fun/coins/latest?limit=50&offset=0&includeNsfw=false',
+    'https://frontend-api-v3.pump.fun/coins?offset=0&limit=50&sort=created_timestamp&order=DESC&includeNsfw=false'
+  ];
   try {
-    const result = await fetchProviderJson(env, 'pump-latest-coins-v2', feedUrl, { ttlSeconds: 20, timeoutMs: 12000 });
-    const rows = Array.isArray(result.data) ? result.data : (Array.isArray(result.data?.coins) ? result.data.coins : []);
+    let result = null;
+    let rows = [];
+    let feedEndpoint = "";
+    let lastFeedError = null;
+    for (let i = 0; i < feedUrls.length; i++) {
+      try {
+        const candidate = await fetchProviderJson(env, "pump-latest-coins-v3-" + i, feedUrls[i], { ttlSeconds: 20, timeoutMs: 12000 });
+        const payload = candidate.data;
+        const candidateRows = Array.isArray(payload) ? payload : (Array.isArray(payload?.coins) ? payload.coins : (Array.isArray(payload?.data) ? payload.data : []));
+        if (candidateRows.length) { result = candidate; rows = candidateRows; feedEndpoint = feedUrls[i]; break; }
+        lastFeedError = "Pump.fun feed returned no coin rows";
+      } catch (error) { lastFeedError = error.message; }
+    }
+    if (!result || !rows.length) throw new Error(lastFeedError || "Pump.fun latest feed returned zero coins");
     feedTokens = rows.map(coin => {
       const address = coin.mint || coin.address || coin.tokenAddress;
       if (!address || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) return null;
@@ -335,7 +355,7 @@ async function discoverTokens(env) {
       const pumpSwapPool = coin.pump_swap_pool || coin.pumpSwapPool || null;
       return { address, name: coin.name || 'Unknown Pump.fun token', symbol: coin.symbol || '—', pairAddress: pumpSwapPool, dexId: 'pump.fun', url: 'https://pump.fun/coin/' + address, priceUsd, marketCap, fdv: marketCap, logo: coin.image_uri || coin.imageUri || null, score: 0, scoreMax: 0, scorePercent: 0, candidate: false, marketAvailable: priceUsd > 0, complete: Boolean(coin.complete), bondingCurve, pumpSwapPool, creator: coin.creator || null, createdAt: createdMs ? new Date(createdMs).toISOString() : null, discoveredBy: 'pump-fun-latest-coins-api', discoverySource: 'pump.fun', discoverySources: ['pump.fun'], metrics: { buyPressure: 0, netBuyPressure: 0, buys5m: 0, sells5m: 0, volume5m: 0, volumeAcceleration: 0, liquidityUsd: 0, change5m: 0, change1h: 0, ageMinutes: createdMs ? Math.max(0, Math.round((Date.now()-createdMs)/60000)) : null, uniqueBuyers: null, smartMoneyWallets: null, holderGrowth: null }, missingMetrics: ['5-minute buy/sell flow', 'Liquidity and volume metrics', 'Unique buyer growth', 'Smart money wallet tracking', 'Holder growth'], dataCoverage: 'Latest coins feed from Pump.fun. Market-flow metrics are not provided by this feed.' };
     }).filter(Boolean);
-    statuses.pumpFunFeed = { ok: true, count: feedTokens.length, cache: result.cache };
+    statuses.pumpFunFeed = { ok: true, count: feedTokens.length, cache: result.cache, endpoint: feedEndpoint };
   } catch (error) {
     feedError = error.message;
     statuses.pumpFunFeed = { ok: false, count: 0, error: feedError };
