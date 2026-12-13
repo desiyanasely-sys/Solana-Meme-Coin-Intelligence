@@ -556,6 +556,25 @@ export default {
           }
           return response;
         }
+        if (url.pathname.startsWith("/api/watchlist/")) {
+          const address = url.pathname.split("/").pop();
+          if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) return json({ error: "Invalid Solana mint address" }, 400);
+          const pairs = await getJson(`https://api.dexscreener.com/token-pairs/v1/solana/${address}`);
+          const matching = (Array.isArray(pairs) ? pairs : []).filter(pair => pair.chainId === "solana" && (pair.baseToken?.address === address || pair.quoteToken?.address === address));
+          if (!matching.length) return json({ ok: false, unavailable: true, error: "No current market pair found for this token." }, 404);
+          let best = null;
+          for (const pair of matching) {
+            const isBase = pair.baseToken.address === address;
+            const nativePrice = Number(pair.priceNative || 0);
+            const priceUsd = isBase ? Number(pair.priceUsd || 0) : (nativePrice > 0 ? Number(pair.priceUsd || 0) / nativePrice : 0);
+            const txns = isBase ? pair.txns : Object.fromEntries(Object.entries(pair.txns || {}).map(([key,value]) => [key,{ buys:Number(value?.sells||0), sells:Number(value?.buys||0) }]));
+            const normalized = { ...pair, baseToken: isBase ? pair.baseToken : pair.quoteToken, priceUsd, txns };
+            if (!best || Number(pair.liquidity?.usd||0) > Number(best.liquidity?.usd||0)) best = normalized;
+          }
+          const token = { address, name: best.baseToken.name || "Unknown", symbol: best.baseToken.symbol || "—", pairAddress: best.pairAddress, dexId: best.dexId, url: best.url, priceUsd: Number(best.priceUsd||0), marketCap: Number(best.marketCap||best.fdv||0), fdv: Number(best.fdv||0), logo: best.info?.imageUrl || null, ...scorePair(best) };
+          const enriched = await enrichWithHelius([token], env, {});
+          return json({ ok: true, token: enriched[0], updatedAt: new Date().toISOString() });
+        }
         if (url.pathname.startsWith("/api/token/")) {
           const address = url.pathname.split("/").pop();
           if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) return json({ error: "Invalid Solana mint address" }, 400);
