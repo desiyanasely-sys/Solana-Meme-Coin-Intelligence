@@ -115,7 +115,7 @@ function tokenRow(token, scanner = false) {
   const logo = token.logo ? `<img src="${esc(token.logo)}" alt="" loading="lazy" onerror="this.remove()">` : esc((token.symbol || "?").slice(0,2));
   const status = token.candidate ? '<span class="tag">EARLY CANDIDATE*</span>' : '<span class="tag watch">WATCH</span>';
   const action = `<button class="small-btn" data-trade="${esc(token.address)}">Paper BUY</button>`;
-  if (!scanner) return `<tr><td><div class="token-cell"><span class="token-avatar">${logo}</span><span><b class="token-name">${esc(token.symbol)}</b><small class="token-sub">${esc(token.name)}</small></span></div></td><td>${money(token.priceUsd)}</td><td class="${m.buyPressure >= 0 ? "positive" : "negative"}">${pct(m.buyPressure)}</td><td>${money(m.liquidityUsd)}</td><td class="score">${token.scorePercent}%</td><td>${status}</td></tr>`;
+  if (!scanner) return `<tr><td data-label="TOKEN"><div class="token-cell"><span class="token-avatar">${logo}</span><span><b class="token-name">${esc(token.symbol)}</b><small class="token-sub">${esc(token.name)}</small></span></div></td><td>${money(token.priceUsd)}</td><td class="${m.buyPressure >= 0 ? "positive" : "negative"}">${pct(m.buyPressure)}</td><td>${money(m.liquidityUsd)}</td><td data-label="SCANNER SCORE" class="score">${token.scorePercent}%</td><td>${status}</td></tr>`;
   return `<tr><td><div class="token-cell"><span class="token-avatar">${logo}</span><span><b class="token-name">${esc(token.symbol)}</b><small class="token-sub" title="${esc(token.address)}">${shortAddress(token.address)}</small></span></div></td><td>${money(token.priceUsd)}</td><td>${m.buys5m} / ${m.sells5m}<small class="token-sub">${pct(m.buyPressure)} buy pressure</small></td><td>${money(m.volume5m)}</td><td>${money(m.liquidityUsd)}</td><td>${m.ageMinutes == null ? "—" : m.ageMinutes + "m"}</td><td class="score">${token.scorePercent}%<small class="token-sub">${token.score}/80 pts</small></td><td>${action}</td></tr>`;
 }
 function renderTokenTables() {
@@ -181,7 +181,7 @@ function renderEarlySignals() {
   $("signal-count").textContent = rows.filter(row => row.analysis.signals.some(s => s.name !== "NO CLEAR SIGNAL")).length;
   $("signal-rows").innerHTML = rows.map(({token,analysis}) => {
     const signalTags = analysis.signals.map(s => `<span class="signal-tag ${s.tone}">${s.name}</span>`).join(" ");
-    return `<tr><td><div class="token-cell"><span><b class="token-name">${esc(token.symbol)}</b><small class="token-sub">${shortAddress(token.address)}</small></span></div></td><td><div class="signal-stack">${signalTags}</div></td><td>${analysis.signals.map(s => esc(s.evidence)).join("<br>")}</td><td class="signal-risk">${esc(analysis.risks)}</td><td class="score">${token.scorePercent}%<small class="token-sub">${token.score}/80 pts</small></td></tr>`;
+    return `<tr><td><div class="token-cell"><span><b class="token-name">${esc(token.symbol)}</b><small class="token-sub">${shortAddress(token.address)}</small></span></div></td><td data-label="EARLY SIGNAL"><div class="signal-stack">${signalTags}</div></td><td data-label="OBSERVATIONS">${analysis.signals.map(s => esc(s.evidence)).join("<br>")}</td><td data-label="RISK CHECK" class="signal-risk">${esc(analysis.risks)}</td><td class="score">${token.scorePercent}%<small class="token-sub">${token.score}/80 pts</small></td></tr>`;
   }).join("") || '<tr><td colspan="5" class="empty">No token data available for signal analysis.</td></tr>';
 }
 function filterScanner() {
