@@ -226,12 +226,27 @@ async function refreshPersistentWatchlist() {
     await Promise.all(watched.slice(i, i + 5).map(async item => {
       try {
         const response = await fetch(`/api/watchlist/${encodeURIComponent(item.address)}`, { cache: "no-store" });
-        if (!response.ok) { item.marketAvailable = false; item.lastRefreshError = response.status === 404 ? "No active market pair" : "Market refresh failed"; return; }
+        if (!response.ok) {
+          const failure = await response.json().catch(() => ({}));
+          item.marketAvailable = false;
+          item.lastRefreshError = failure.error || (response.status === 404 ? "No indexed market pair" : `Market refresh HTTP ${response.status}`);
+          item.lastRefreshAttemptAt = new Date().toISOString();
+          return;
+        }
         const data = await response.json();
-        if (!data?.token?.priceUsd || !(data.token.priceUsd > 0)) { item.marketAvailable = false; return; }
+        if (!data?.token?.priceUsd || !(data.token.priceUsd > 0)) {
+          item.marketAvailable = false;
+          item.lastRefreshError = data?.error || "USD price unavailable";
+          item.lastRefreshAttemptAt = new Date().toISOString();
+          return;
+        }
         const index = account.watchlist.findIndex(x => x.address === item.address);
         if (index >= 0) account.watchlist[index] = { ...item, ...data.token, firstSeenAt: item.firstSeenAt, lastSeenAt: item.lastSeenAt, lastMarketUpdateAt: data.updatedAt, marketAvailable: true };
-      } catch { item.marketAvailable = false; item.lastRefreshError = "Network refresh failed"; }
+      } catch (error) {
+        item.marketAvailable = false;
+        item.lastRefreshError = error?.message || "Network refresh failed";
+        item.lastRefreshAttemptAt = new Date().toISOString();
+      }
     }));
   }
   saveAccount();
@@ -294,11 +309,12 @@ function renderPersistentWatchlist() {
   const available = list.filter(item => item.marketAvailable !== false && Number(item.priceUsd) > 0);
   const unavailable = list.length - available.length;
   $("watchlist-count").textContent = list.length;
-  $("watchlist-summary").textContent = `${available.length} actively monitored · ${unavailable} temporarily unavailable · newest discoveries retained (up to 300)`;
+  const lastUpdated = available.map(item => item.lastMarketUpdateAt).filter(Boolean).sort().pop();
+  $("watchlist-summary").textContent = `${available.length} actively monitored · ${unavailable} temporarily unavailable · newest discoveries retained (up to 300)${lastUpdated ? " · Last market update: " + new Date(lastUpdated).toLocaleTimeString() : ""}`;
   rows.innerHTML = list.slice(0,100).map(token => {
     const m = token.metrics || {};
     const status = token.marketAvailable === false
-      ? '<span class="tag watch">MARKET UNAVAILABLE</span>'
+      ? `<span class="tag watch" title="${esc(token.lastRefreshError || "Market data unavailable")}">UNAVAILABLE · ${esc((token.lastRefreshError || "No market data").slice(0,48))}</span>`
       : token.candidate
         ? '<span class="tag">EARLY CANDIDATE</span>'
         : '<span class="tag watch">WATCHING</span>';
