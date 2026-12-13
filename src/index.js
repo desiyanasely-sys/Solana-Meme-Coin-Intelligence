@@ -342,7 +342,7 @@ async function discoverPumpMints(env, statuses) {
     const completed = new Set();
     let transactionErrors = 0;
     let mintsAdded = 0;
-    const debug = { pumpProgramTransactions: 0, createDiscriminatorMatches: 0, createLogMatches: 0, postTokenBalanceMints: 0, parserMints: 0, errorSamples: [] };
+    const debug = { pumpProgramTransactions: 0, createDiscriminatorMatches: 0, createLogMatches: 0, postTokenBalanceMints: 0, parserMints: 0, errorSamples: [], pumpInstructionSamples: [] };
 
     for (const result of txs) {
       if (result.error) {
@@ -368,7 +368,20 @@ async function discoverPumpMints(env, statuses) {
         const pid = ix?.programId?.toString?.() || ix?.programId || (Number.isInteger(ix?.programIdIndex) ? allKeys[ix.programIdIndex] : null);
         return pid === PUMP_FUN_PROGRAM_ID;
       });
-      if (pumpInstructions.length) debug.pumpProgramTransactions++;
+      if (pumpInstructions.length) {
+        debug.pumpProgramTransactions++;
+        for (const ix of pumpInstructions.slice(0, 2)) {
+          if (debug.pumpInstructionSamples.length < 4) debug.pumpInstructionSamples.push({
+            programId: ix.programId || (Number.isInteger(ix.programIdIndex) ? allKeys[ix.programIdIndex] : null),
+            programIdIndex: ix.programIdIndex ?? null,
+            dataPrefix: String(ix.data || "").slice(0, 32),
+            account0: Array.isArray(ix.accounts) ? String(ix.accounts[0]?.pubkey || ix.accounts[0] || "").slice(0, 60) : null,
+            parsedType: ix.parsed?.type || null,
+            parsedInfoKeys: Object.keys(ix.parsed?.info || {}).slice(0, 8),
+            logSample: (tx.meta?.logMessages || []).filter(line => /Instruction:|Program log:/i.test(line)).slice(0, 4)
+          });
+        }
+      }
       if (pumpInstructions.some(ix => ["24,30,200,40,5,28,7,119","214,144,76,236,95,139,49,180"].includes(decodeBase58Bytes(String(ix.data || "")).slice(0,8).join(",")) || /^create(?:_v2)?$/i.test(String(ix.parsed?.type || "")))) debug.createDiscriminatorMatches++;
       if ((tx.meta?.logMessages || []).some(line => line.includes("Program log: Instruction: Create"))) debug.createLogMatches++;
       debug.postTokenBalanceMints += (tx.meta?.postTokenBalances || []).filter(balance => String(balance?.mint || "").endsWith("pump")).length;
