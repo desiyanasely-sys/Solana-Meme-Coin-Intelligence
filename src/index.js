@@ -141,13 +141,67 @@ async function discoverTokens() {
     if (!previous || Number(pair.liquidity?.usd||0) > Number(previous.liquidity?.usd||0)) best.set(address, normalized);
   }
 
-  const tokens = [...best.entries()].map(([address,pair]) => ({
+  let tokens = [...best.entries()].map(([address,pair]) => ({
     address, name: pair.baseToken.name || "Unknown", symbol: pair.baseToken.symbol || "—",
     pairAddress: pair.pairAddress, dexId: pair.dexId, url: pair.url,
     priceUsd: Number(pair.priceUsd||0), marketCap: Number(pair.marketCap||pair.fdv||0),
     fdv: Number(pair.fdv||0), logo: pair.info?.imageUrl || null, ...scorePair(pair)
-  })).sort((a,b)=>b.scorePercent-a.scorePercent);
+  }));
 
+  // Secondary discovery provider: GeckoTerminal Solana new pools.
+  // This is used only when DexScreener yields no usable token pairs.
+  if (!tokens.length) {
+    try {
+      const response = await fetch("https://api.geckoterminal.com/api/v2/networks/solana/new_pools?page=1&include=base_token,quote_token,dex", {
+        headers: { accept: "application/json;version=20230203", "user-agent": "MemeIntel/1.0" },
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const payload = await response.json();
+      const included = new Map((payload.included || []).map(item => [`${item.type}:${item.id}`, item.attributes || {}]));
+      const gtTokens = [];
+      for (const pool of (payload.data || [])) {
+        const a = pool.attributes || {};
+        const rel = pool.relationships || {};
+        const baseId = rel.base_token?.data?.id;
+        const quoteId = rel.quote_token?.data?.id;
+        const base = included.get(`token:${baseId}`) || {};
+        const quote = included.get(`token:${quoteId}`) || {};
+        const address = base.address || (baseId ? baseId.replace(/^solana_/, "") : "");
+        if (!address || !base.symbol) continue;
+        const tx = a.transactions || {};
+        const vol = a.volume_usd || {};
+        const changes = a.price_change_percentage || {};
+        const pair = {
+          baseToken: { address, name: base.name || base.symbol, symbol: base.symbol },
+          quoteToken: { address: quote.address || "", name: quote.name || "", symbol: quote.symbol || "" },
+          pairAddress: a.address || pool.id,
+          dexId: rel.dex?.data?.id || "geckoterminal",
+          url: `https://www.geckoterminal.com/solana/pools/${a.address || pool.id}`,
+          priceUsd: Number(a.base_token_price_usd || 0),
+          marketCap: Number(a.market_cap_usd || a.fdv_usd || 0),
+          fdv: Number(a.fdv_usd || 0),
+          liquidity: { usd: Number(a.reserve_in_usd || 0) },
+          volume: { m5: Number(vol.m5 || 0), h1: Number(vol.h1 || 0) },
+          txns: { m5: { buys: Number(tx.m5?.buys || 0), sells: Number(tx.m5?.sells || 0) } },
+          priceChange: { m5: Number(changes.m5 || 0), h1: Number(changes.h1 || 0) },
+          pairCreatedAt: a.pool_created_at ? Date.parse(a.pool_created_at) : null
+        };
+        gtTokens.push({
+          address, name: pair.baseToken.name, symbol: pair.baseToken.symbol,
+          pairAddress: pair.pairAddress, dexId: pair.dexId, url: pair.url,
+          priceUsd: pair.priceUsd, marketCap: pair.marketCap, fdv: pair.fdv,
+          logo: base.image_url || null, ...scorePair(pair)
+        });
+      }
+      statuses.geckoTerminal = { ok: true, count: gtTokens.length };
+      tokens = gtTokens;
+    } catch (error) {
+      statuses.geckoTerminal = { ok: false, error: error.message };
+    }
+  }
+
+  tokens.sort((a,b)=>b.scorePercent-a.scorePercent);
   return { tokens, sourceStatus: statuses };
 }
 export default {
