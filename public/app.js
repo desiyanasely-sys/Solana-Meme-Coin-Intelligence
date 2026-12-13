@@ -872,8 +872,7 @@ $("risk-refresh")?.addEventListener("click", loadTokens);
 $("risk-search")?.addEventListener("input", renderTokenRisk);
 $("risk-filter")?.addEventListener("change", renderTokenRisk);
 $("token-search").addEventListener("input", filterScanner);
-$("score-filter").addEventListener("change", filterScanner);
-$("liquidity-filter").addEventListener("change", filterScanner);
+// Pump.fun-only scanner no longer renders score/liquidity filter controls.
 document.querySelectorAll("[data-amount]").forEach(btn => btn.addEventListener("click", () => $("trade-amount").value = btn.dataset.amount));
 $("export-journal").addEventListener("click", exportCsv);
 $("save-settings").addEventListener("click", () => {
