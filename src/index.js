@@ -163,14 +163,38 @@ async function heliusRpc(env, method, params) {
   return payload.result;
 }
 
+function collectPumpCreateMints(tx) {
+  const found = new Set();
+  const addFromInstruction = instruction => {
+    if (!instruction) return;
+    const programId = instruction.programId?.toString?.() || instruction.programId;
+    const logsCreate = (tx.meta?.logMessages || []).some(line => /Instruction: Create(?:V2)?/i.test(line));
+    if (programId !== PUMP_FUN_PROGRAM_ID || !logsCreate) return;
+    const accounts = Array.isArray(instruction.accounts) ? instruction.accounts : [];
+    const first = accounts[0]?.pubkey || accounts[0];
+    if (typeof first === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(first)) found.add(first);
+  };
+  const message = tx.transaction?.message;
+  for (const instruction of (message?.instructions || [])) addFromInstruction(instruction);
+  for (const group of (tx.meta?.innerInstructions || [])) {
+    for (const instruction of (group.instructions || [])) addFromInstruction(instruction);
+  }
+  const before = new Set((tx.meta?.preTokenBalances || []).map(balance => balance.mint));
+  for (const balance of (tx.meta?.postTokenBalances || [])) {
+    if (balance.mint && !before.has(balance.mint)) found.add(balance.mint);
+  }
+  return [...found];
+}
+
 async function discoverPumpMints(env, statuses) {
   if (!env.HELIUS_API_KEY) {
     statuses.heliusDiscovery = { ok: false, configured: false, error: "HELIUS_API_KEY missing" };
     return [];
   }
   try {
-    const signatures = await heliusRpc(env, "getSignaturesForAddress", [PUMP_FUN_PROGRAM_ID, { limit: 20, commitment: "confirmed" }]);
-    const recent = (signatures || []).filter(item => !item.err).slice(0, 10);
+    // Inspect a wider recent transaction window while keeping RPC use bounded.
+    const signatures = await heliusRpc(env, "getSignaturesForAddress", [PUMP_FUN_PROGRAM_ID, { limit: 100, commitment: "confirmed" }]);
+    const recent = (signatures || []).filter(item => !item.err).slice(0, 40);
     const txs = await Promise.all(recent.map(item =>
       heliusRpc(env, "getTransaction", [item.signature, { encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 0 }])
         .then(tx => ({ signature: item.signature, tx }))
@@ -180,18 +204,18 @@ async function discoverPumpMints(env, statuses) {
     for (const { signature, tx } of txs) {
       if (!tx?.meta || tx.meta.err) continue;
       const logs = tx.meta.logMessages || [];
-      // Ignore ordinary buys/sells and wallet-first-seen token balances.
-      // Only Pump transactions that explicitly execute a token-create instruction qualify.
       if (!logs.some(line => /Instruction: Create(?:V2)?/i.test(line))) continue;
-      const before = new Set((tx.meta.preTokenBalances || []).map(b => b.mint));
-      const after = tx.meta.postTokenBalances || [];
-      for (const balance of after) {
-        if (!balance.mint || before.has(balance.mint)) continue;
-        mints.set(balance.mint, { tokenAddress: balance.mint, chainId: "solana", discoveredBy: "helius-pump-program", signature });
+      for (const mint of collectPumpCreateMints(tx)) {
+        mints.set(mint, { tokenAddress: mint, chainId: "solana", discoveredBy: "helius-pump-program", signature });
       }
     }
-    const found = [...mints.values()].slice(0, 20);
-    statuses.heliusDiscovery = { ok: true, signaturesChecked: recent.length, transactionsRead: txs.filter(x => x.tx).length, mintsFound: found.length };
+    const found = [...mints.values()].slice(0, 40);
+    statuses.heliusDiscovery = {
+      ok: true, signaturesFetched: Array.isArray(signatures) ? signatures.length : 0,
+      signaturesChecked: recent.length, transactionsRead: txs.filter(x => x.tx).length,
+      transactionErrors: txs.filter(x => x.error).length, mintsFound: found.length,
+      method: "Pump.fun Create/CreateV2 instruction accounts + token balance fallback"
+    };
     return found;
   } catch (error) {
     statuses.heliusDiscovery = { ok: false, error: error.message };
