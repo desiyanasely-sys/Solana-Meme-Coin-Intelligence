@@ -192,3 +192,24 @@
   .auto-engine-stats div:last-child { grid-column:1/-1; }
   .auto-engine-head { align-items:center; }
 }
+
+
+/* Trading Journal analytics */
+.journal-performance { margin:22px 0; }
+.journal-stats-grid { grid-template-columns:repeat(3,minmax(0,1fr)); margin-bottom:18px; }
+.journal-stats-grid .stat-card { min-width:0; }
+.journal-stats-grid .stat-card strong { overflow-wrap:anywhere; }
+.journal-chart-panel { padding:18px; border:1px solid var(--border); border-radius:16px; background:var(--panel); }
+.journal-daily-chart { display:flex; align-items:flex-end; gap:10px; min-height:190px; overflow-x:auto; padding:12px 2px 4px; }
+.journal-day { display:flex; flex-direction:column; align-items:center; justify-content:flex-end; gap:8px; min-width:64px; flex:1; height:180px; }
+.journal-day-value { font-size:.68rem; font-weight:700; white-space:nowrap; }
+.journal-day-track { display:flex; align-items:flex-end; justify-content:center; width:100%; height:125px; border-bottom:1px solid var(--border); background:linear-gradient(to top,rgba(148,163,184,.07),transparent); border-radius:7px 7px 0 0; }
+.journal-day-bar { display:block; width:min(34px,70%); min-height:3px; border-radius:6px 6px 0 0; }
+.bar-positive { background:#35d399; }
+.bar-negative { background:#f16f7b; }
+.journal-day small { color:var(--muted); font-size:.68rem; }
+@media(max-width:650px) {
+  .journal-stats-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .journal-daily-chart { justify-content:flex-start; }
+  .journal-day { min-width:70px; }
+}
