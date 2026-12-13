@@ -64,19 +64,35 @@ async function loadTokens() {
   $("scanner-tokens").innerHTML = '<tr><td colspan="8" class="empty">Loading scanner…</td></tr>';
   try {
     const response = await fetch("/api/tokens", { cache: "no-store" });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Market data unavailable");
-    tokens = data.tokens || [];
-    $("connection-label").textContent = "Market data connected";
-    $("nav-count").textContent = tokens.length;
-    renderTokenTables();
-    await refreshPositionMarks();
-    renderDashboard();
-    renderPaper();
+    let data;
+    try { data = await response.json(); }
+    catch { throw new Error(`Scanner API returned invalid JSON (HTTP ${response.status})`); }
+
+    // Keep usable results visible even when the provider reports a partial failure.
+    tokens = Array.isArray(data.tokens) ? data.tokens : [];
+    if (tokens.length) {
+      $("connection-label").textContent = response.ok ? "Market data connected" : "Market data partial";
+      $("nav-count").textContent = tokens.length;
+      renderTokenTables();
+      await refreshPositionMarks();
+      renderDashboard();
+      renderPaper();
+      if (!response.ok) notify("Showing available tokens; some data feeds failed");
+      return;
+    }
+
+    const failedSources = Object.entries(data.sourceStatus || {})
+      .filter(([, status]) => !status.ok)
+      .map(([name, status]) => `${name}: ${status.error || "failed"}`);
+    const detail = failedSources.length ? failedSources.join(" · ") : (data.error || `HTTP ${response.status}`);
+    throw new Error(detail || "No tokens returned by market data provider");
   } catch (error) {
     $("connection-label").textContent = "Market data unavailable";
-    $("dashboard-tokens").innerHTML = `<tr><td colspan="6" class="empty">${esc(error.message)} · Retry refresh.</td></tr>`;
-    $("scanner-tokens").innerHTML = `<tr><td colspan="8" class="empty">${esc(error.message)} · Retry refresh.</td></tr>`;
+    const message = error?.name === "TypeError"
+      ? "Network request failed. Check connection and retry."
+      : (error.message || "Unknown scanner error");
+    $("dashboard-tokens").innerHTML = `<tr><td colspan="6" class="empty">${esc(message)} · Retry refresh.</td></tr>`;
+    $("scanner-tokens").innerHTML = `<tr><td colspan="8" class="empty">${esc(message)} · Retry refresh.</td></tr>`;
     notify("Could not refresh market data");
   }
 }
