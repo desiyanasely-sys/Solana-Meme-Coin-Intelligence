@@ -308,9 +308,9 @@ async function discoverPumpMints(env, statuses) {
 
     const retainedStored = await env.PUMP_STATE.get("pump:v2:retained", "json");
     // Ignore entries created by earlier heuristic scans. Only retain mints
-    // explicitly confirmed by a Pump.fun Create/CreateV2 instruction.
+    // explicitly confirmed by the strict Create/CreateV2 parser in this version.
     const retained = new Map((Array.isArray(retainedStored) ? retainedStored : [])
-      .filter(item => item?.tokenAddress && item?.verifiedCreate === true)
+      .filter(item => item?.tokenAddress && item?.createVerifiedAt)
       .map(item => [item.tokenAddress, item]));
     const completed = new Set();
     let transactionErrors = 0;
@@ -336,6 +336,7 @@ async function discoverPumpMints(env, statuses) {
           chainId: "solana",
           discoveredBy: "helius-pump-program",
           verifiedCreate: true,
+          createVerifiedAt: previous?.createVerifiedAt || new Date().toISOString(),
           signature: result.signature,
           firstSeenAt: previous?.firstSeenAt || new Date().toISOString(),
           lastSeenAt: new Date().toISOString()
