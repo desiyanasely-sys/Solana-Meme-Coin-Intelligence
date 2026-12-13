@@ -126,7 +126,16 @@ async function enrichWithHelius(tokens, env, statuses) {
     // One batched DAS request for metadata and mint authority checks.
     // Helius DAS calls consume credits; keep the batch bounded and let the
     // existing /api/tokens 60-second cache prevent repeated requests.
-    const batch = tokens.slice(0, 30);
+    const batch = tokens.filter(token =>
+      token?.discoveredBy === "helius-pump-program" ||
+      token?.symbol === "PENDING" ||
+      token?.name === "New Pump.fun token" ||
+      token?.name === "Unknown Pump.fun token"
+    ).slice(0, 30);
+    if (!batch.length) {
+      statuses.helius = { ok: true, configured: true, requested: 0, count: 0, note: "No on-chain placeholder tokens needed metadata fallback." };
+      return tokens;
+    }
     const response = await fetch(`https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(env.HELIUS_API_KEY)}`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
@@ -152,8 +161,8 @@ async function enrichWithHelius(tokens, env, statuses) {
       const links = asset.content?.links || {};
       return {
         ...token,
-        name: token.name && token.name !== "Unknown" ? token.name : (metadata.name || token.name),
-        symbol: token.symbol && token.symbol !== "—" ? token.symbol : (metadata.symbol || token.symbol),
+        name: token.name && !["Unknown", "New Pump.fun token", "Unknown Pump.fun token"].includes(token.name) ? token.name : (metadata.name || token.name),
+        symbol: token.symbol && !["—", "PENDING"].includes(token.symbol) ? token.symbol : (metadata.symbol || token.symbol),
         logo: token.logo || links.image || null,
         onChain: {
           dataAvailable: true,
@@ -440,8 +449,9 @@ async function discoverTokens(env) {
     }
   }
   const tokens = [...mintMap.values()].sort((a,b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)).slice(0, 100);
-  statuses.pumpFun = { ok: tokens.length > 0, count: tokens.length, latestFeedCount: feedTokens.length, onChainRetainedCount: heliusMints.length, feedError };
-  return { tokens, sourceStatus: statuses };
+  const enrichedTokens = await enrichWithHelius(tokens, env, statuses);
+  statuses.pumpFun = { ok: enrichedTokens.length > 0, count: enrichedTokens.length, latestFeedCount: feedTokens.length, onChainRetainedCount: heliusMints.length, feedError };
+  return { tokens: enrichedTokens, sourceStatus: statuses };
 }
 
 async function sendTelegramMessage(env, text) {
