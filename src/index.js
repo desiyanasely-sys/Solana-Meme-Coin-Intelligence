@@ -318,36 +318,41 @@ async function fetchPumpCoin(env, mint) {
 
 async function discoverTokens(env) {
   const statuses = {};
-  const heliusMints = await discoverPumpMints(env, statuses);
-  const selected = heliusMints.slice(0, 30);
-  const results = await Promise.all(selected.map(async item => {
-    try {
-      const coin = await fetchPumpCoin(env, item.tokenAddress);
-      const createdAt = Number(coin.created_timestamp || 0);
-      const createdMs = createdAt ? (createdAt < 1e12 ? createdAt * 1000 : createdAt) : null;
-      const marketCap = Number(coin.usd_market_cap || coin.usdMarketCap || 0);
+  const url = 'https://frontend-api-v3.pump.fun/coins?offset=0&limit=50&sort=created_timestamp&order=DESC&includeNsfw=false';
+  try {
+    const result = await fetchProviderJson(env, 'pump-latest-coins-v1', url, { ttlSeconds: 20, timeoutMs: 12000 });
+    const rows = Array.isArray(result.data) ? result.data : (Array.isArray(result.data?.coins) ? result.data.coins : []);
+    const tokens = rows.map(coin => {
+      const address = coin.mint || coin.address || coin.tokenAddress;
+      if (!address || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) return null;
+      const createdRaw = Number(coin.created_timestamp || coin.createdAt || 0);
+      const createdMs = createdRaw ? (createdRaw < 1e12 ? createdRaw * 1000 : createdRaw) : null;
+      const marketCap = Number(coin.usd_market_cap || coin.market_cap || coin.marketCap || 0);
       const priceUsd = Number(coin.usd_price || coin.price_usd || coin.priceUsd || 0);
+      const complete = Boolean(coin.complete);
+      const bondingCurve = coin.bonding_curve || coin.bondingCurve || null;
+      const pumpSwapPool = coin.pump_swap_pool || coin.pumpSwapPool || null;
       return {
-        address: item.tokenAddress, name: coin.name || 'New Pump.fun token', symbol: coin.symbol || 'PENDING',
-        pairAddress: coin.pump_swap_pool || null, dexId: 'pump.fun', url: 'https://pump.fun/coin/' + item.tokenAddress,
-        priceUsd, marketCap, fdv: marketCap, logo: coin.image_uri || null,
-        score: 0, scoreMax: 0, scorePercent: 0, candidate: false, marketAvailable: priceUsd > 0,
-        complete: Boolean(coin.complete), bondingCurve: coin.bonding_curve || null, pumpSwapPool: coin.pump_swap_pool || null,
+        address, name: coin.name || 'Unknown Pump.fun token', symbol: coin.symbol || '—',
+        pairAddress: pumpSwapPool, dexId: 'pump.fun', url: 'https://pump.fun/coin/' + address,
+        priceUsd, marketCap, fdv: marketCap, logo: coin.image_uri || coin.imageUri || null,
+        score: 0, scoreMax: 0, scorePercent: 0, candidate: false,
+        marketAvailable: priceUsd > 0, complete, bondingCurve, pumpSwapPool,
         creator: coin.creator || null, createdAt: createdMs ? new Date(createdMs).toISOString() : null,
-        discoveredBy: 'helius-pump-program', discoverySource: 'pump.fun', discoverySources: ['pump.fun'],
+        discoveredBy: 'pump-fun-latest-coins-api', discoverySource: 'pump.fun', discoverySources: ['pump.fun'],
         metrics: { buyPressure: 0, netBuyPressure: 0, buys5m: 0, sells5m: 0, volume5m: 0, volumeAcceleration: 0, liquidityUsd: 0, change5m: 0, change1h: 0, ageMinutes: createdMs ? Math.max(0, Math.round((Date.now()-createdMs)/60000)) : null, uniqueBuyers: null, smartMoneyWallets: null, holderGrowth: null },
-        missingMetrics: ['Pump.fun 5-minute trade-flow metrics are not supplied by this coin endpoint'],
-        dataCoverage: 'Mint detected from Pump.fun program transactions via Helius; metadata retrieved from Pump.fun.'
+        missingMetrics: ['5-minute buy/sell flow', 'Liquidity and volume metrics', 'Unique buyer growth', 'Smart money wallet tracking', 'Holder growth'],
+        dataCoverage: 'Latest coins feed from Pump.fun frontend API. Market-flow and wallet-intelligence metrics are not included in this feed.'
       };
-    } catch (error) {
-      return { address: item.tokenAddress, name: 'New Pump.fun token', symbol: 'PENDING', pairAddress: null, dexId: 'pump.fun', url: 'https://pump.fun/coin/' + item.tokenAddress, priceUsd: 0, marketCap: 0, fdv: 0, logo: null, score: 0, scoreMax: 0, scorePercent: 0, candidate: false, marketAvailable: false, complete: false, discoveredBy: 'helius-pump-program', discoverySource: 'pump.fun', discoverySources: ['pump.fun'], metrics: { buyPressure: 0, netBuyPressure: 0, buys5m: 0, sells5m: 0, volume5m: 0, volumeAcceleration: 0, liquidityUsd: 0, change5m: 0, change1h: 0, ageMinutes: null, uniqueBuyers: null, smartMoneyWallets: null, holderGrowth: null }, missingMetrics: ['Pump.fun coin metadata temporarily unavailable'], dataCoverage: error.message };
-    }
-  }));
-  statuses.pumpFun = { ok: results.length > 0, requested: selected.length, count: results.length, metadataAvailable: results.filter(item => item.name !== 'New Pump.fun token').length };
-  const tokens = await enrichWithHelius(results, env, statuses);
-  tokens.sort((a,b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
-  return { tokens, sourceStatus: statuses };
+    }).filter(Boolean);
+    statuses.pumpFun = { ok: true, count: tokens.length, cache: result.cache, endpoint: '/coins?sort=created_timestamp&order=DESC' };
+    return { tokens, sourceStatus: statuses };
+  } catch (error) {
+    statuses.pumpFun = { ok: false, count: 0, error: error.message };
+    return { tokens: [], sourceStatus: statuses };
+  }
 }
+
 async function sendTelegramMessage(env, text) {
   const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
     method: "POST",
@@ -467,7 +472,7 @@ export default {
           // Share one short-lived result across page refreshes to avoid repeatedly
           // hitting DexScreener's discovery endpoints and triggering HTTP 429.
           const cache = caches.default;
-          const cacheKey = new Request(`${url.origin}/__cache/api-tokens-v1`);
+          const cacheKey = new Request(`${url.origin}/__cache/api-tokens-pump-v2`);
           const cached = await cache.match(cacheKey);
           if (cached) {
             const headers = new Headers(cached.headers);
@@ -476,20 +481,20 @@ export default {
           }
 
           const result = await discoverTokens(env);
-          const allFailed = !result.sourceStatus.heliusDiscovery?.ok;
+          const allFailed = !result.sourceStatus.pumpFun?.ok;
           const payload = {
             ok: !allFailed,
             tokens: result.tokens,
             sourceStatus: result.sourceStatus,
             updatedAt: new Date().toISOString(),
-            source: "Pump.fun + Helius",
-            note: "Pump.fun-only discovery via Helius on-chain program transactions and Pump.fun coin metadata. Market-flow and wallet-intelligence metrics are not yet available."
+            source: "Pump.fun latest coins API",
+            note: "Pump.fun latest coin feed sorted by creation time. Market-flow, liquidity and wallet-intelligence metrics are not provided by this feed and are not fabricated."
           };
           const response = new Response(JSON.stringify(payload), {
             status: allFailed ? 502 : 200,
             headers: {
               ...JSON_HEADERS,
-              "cache-control": "public, max-age=60",
+              "cache-control": "public, max-age=20",
               "x-scanner-cache": "MISS"
             }
           });
