@@ -63,7 +63,6 @@ async function refreshPositionMarks() {
 
 async function loadTokens() {
   $("connection-label").textContent = "Loading live market data";
-  $("dashboard-tokens").innerHTML = '<tr><td colspan="6" class="empty">Loading market data…</td></tr>';
   $("scanner-tokens").innerHTML = '<tr><td colspan="8" class="empty">Loading scanner…</td></tr>';
   try {
     const response = await fetch("/api/tokens", { cache: "no-store" });
@@ -105,7 +104,6 @@ async function loadTokens() {
     const message = error?.name === "TypeError"
       ? "Network request failed. Check connection and retry."
       : (error.message || "Unknown scanner error");
-    $("dashboard-tokens").innerHTML = `<tr><td colspan="6" class="empty">${esc(message)} · Retry refresh.</td></tr>`;
     $("scanner-tokens").innerHTML = `<tr><td colspan="8" class="empty">${esc(message)} · Retry refresh.</td></tr>`;
     notify("Could not refresh market data");
   }
@@ -119,7 +117,6 @@ function tokenRow(token, scanner = false) {
   return `<tr><td><div class="token-cell"><span class="token-avatar">${logo}</span><span><b class="token-name">${esc(token.symbol)}</b><small class="token-sub" title="${esc(token.address)}">${shortAddress(token.address)}</small></span></div></td><td>${money(token.priceUsd)}</td><td>${m.buys5m} / ${m.sells5m}<small class="token-sub">${pct(m.buyPressure)} buy pressure</small></td><td>${money(m.volume5m)}</td><td>${money(m.liquidityUsd)}</td><td>${m.ageMinutes == null ? "—" : m.ageMinutes + "m"}</td><td class="score">${token.scorePercent}%<small class="token-sub">${token.score}/80 pts</small></td><td>${action}</td></tr>`;
 }
 function renderTokenTables() {
-  $("dashboard-tokens").innerHTML = tokens.slice(0,8).map(t => tokenRow(t)).join("") || '<tr><td colspan="6" class="empty">No Solana pairs found from the provider right now.</td></tr>';
   filterScanner();
   renderEarlySignals();
 }
@@ -221,7 +218,46 @@ function renderDashboard() {
   $("dash-open").textContent = account.positions.length;
   $("dash-pnl").textContent = money(openPnl);
   $("dash-pnl").className = openPnl >= 0 ? "positive" : "negative";
-  $("dash-candidates").textContent = tokens.filter(t => t.candidate).length;
+  const closed = account.trades.filter(t => t.type === "SELL");
+  const wins = closed.filter(t => Number(t.realized) > 0).length;
+  $("dash-winrate").textContent = closed.length ? pct(wins / closed.length * 100) : "0%";
+  $("dash-closed-trades").textContent = closed.length;
+
+  const n = tokens.length;
+  const volume = tokens.reduce((sum,t) => sum + Number(t.metrics?.volume5m || 0),0);
+  const pressure = n ? tokens.reduce((sum,t) => sum + Number(t.metrics?.buyPressure || 0),0) / n : 0;
+  $("dash-market-pairs").textContent = compact(n);
+  $("dash-market-volume").textContent = money(volume);
+  $("dash-market-pressure").textContent = pct(pressure);
+  const bias = n ? (pressure >= 55 ? "BUYERS" : pressure <= 45 ? "SELLERS" : "BALANCED") : "—";
+  $("dash-market-bias").textContent = bias;
+  $("dash-market-bias-note").textContent = n ? (bias === "BUYERS" ? "Buying pressure leads" : bias === "SELLERS" ? "Selling pressure leads" : "No clear side dominates") : "Waiting for market data";
+
+  const topBuy = [...tokens].sort((x,y) => Number(y.metrics?.buyPressure || 0) - Number(x.metrics?.buyPressure || 0)).slice(0,4);
+  const topSell = [...tokens].sort((x,y) => Number(x.metrics?.buyPressure || 0) - Number(y.metrics?.buyPressure || 0)).slice(0,4);
+  const activityList = (list,side) => list.map(t => {
+    const p = Number(t.metrics?.buyPressure || 0), value = side === "buy" ? p : 100-p;
+    return `<div class="dash-token-row"><div><b>${esc(t.symbol || t.name)}</b><small>${esc(t.name || "")}</small></div><strong class="${side === "buy" ? "positive" : "negative"}">${pct(value)}</strong></div>`;
+  }).join("") || '<div class="empty">No tracked pairs available.</div>';
+  $("dash-top-buy").innerHTML = activityList(topBuy,"buy");
+  $("dash-top-sell").innerHTML = activityList(topSell,"sell");
+
+  const analyses = tokens.map(token => ({token,analysis:deriveEarlySignals(token)}));
+  const count = name => analyses.filter(row => row.analysis.signals.some(signal => signal.name === name)).length;
+  $("dash-signal-accumulation").textContent = count("EARLY ACCUMULATION");
+  $("dash-signal-pressure").textContent = count("INCREASING BUY PRESSURE");
+  $("dash-signal-volume").textContent = count("VOLUME EXPANSION");
+  $("dash-signal-breakout").textContent = count("MOMENTUM BREAKOUT");
+
+  $("dash-active-positions").innerHTML = account.positions.map(pos => {
+    const price = positionValue(pos), pnl = positionPnl(pos);
+    return `<div class="dash-position-row"><div><b>${esc(pos.symbol)}</b><small>${shortAddress(pos.mint)} · Mark ${money(price)}</small></div><strong class="${pnl >= 0 ? "positive" : "negative"}">${money(pnl)}</strong></div>`;
+  }).join("") || '<div class="empty">No open positions. Start a simulation from Early Signals or Paper Trading.</div>';
+
+  const trades = account.trades.slice(0,5).map(t => ({time:t.time,label:`Paper ${t.type} · ${t.symbol}`,detail:`${money(t.amount)} · ${new Date(t.time).toLocaleString()}`,tone:t.type === "BUY" ? "positive" : (t.realized >= 0 ? "positive" : "negative")}));
+  const signals = analyses.filter(row => row.analysis.signals.some(s => s.name !== "NO CLEAR SIGNAL")).slice(0,3).map(row => ({time:lastTokensUpdatedAt || new Date().toISOString(),label:`Signal · ${row.token.symbol}`,detail:row.analysis.signals.map(s=>s.name).join(" · "),tone:"signal-activity"}));
+  const recent = [...trades,...signals].sort((x,y)=>new Date(y.time)-new Date(x.time)).slice(0,6);
+  $("dash-recent-activity").innerHTML = recent.map(item => `<div class="dash-activity-row"><span class="activity-dot ${item.tone}"></span><div><b>${esc(item.label)}</b><small>${esc(item.detail)}</small></div></div>`).join("") || '<div class="empty">No recent trades or notable signals yet.</div>';
 }
 function renderPaper() {
   $("paper-balance").textContent = money(account.cash);
