@@ -285,8 +285,8 @@ async function discoverPumpMints(env, statuses) {
       completed.add(result.signature);
       const tx = result.tx;
       if (!tx?.meta || tx.meta.err) continue;
-      const logs = tx.meta.logMessages || [];
-      if (!logs.some(line => /Instruction: Create(?:V2)?/i.test(line))) continue;
+      // Do not depend on log text: successful Pump.fun transactions may omit decoded Create logs.
+      // Raw instruction discriminators are the authoritative Create/CreateV2 signal.
       for (const mint of collectPumpCreateMints(tx)) {
         const previous = retained.get(mint);
         retained.set(mint, {
