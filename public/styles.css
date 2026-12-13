@@ -228,3 +228,22 @@
 .journal-line-path { fill:none; stroke:#35d399; stroke-width:3.5; stroke-linecap:round; stroke-linejoin:round; }
 .journal-line-svg circle { fill:#35d399; stroke:var(--panel); stroke-width:2; }
 .journal-chart-note { color:var(--muted); font-size:.75rem; margin:8px 0 0; }
+
+
+/* Minimal dashboard layout */
+.dashboard-welcome-simple { margin:18px 0 26px; }
+.dashboard-welcome-simple h2 { margin-bottom:6px; }
+.dash-simple-module { margin:22px 0; }
+.dash-simple-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.dash-simple-grid .stat-card { padding:16px; min-width:0; }
+.dash-simple-grid .stat-card span { font-size:.68rem; }
+.dash-simple-grid .stat-card strong { font-size:1.35rem; overflow-wrap:anywhere; }
+.dash-simple-grid .stat-card small { font-size:.72rem; }
+.dashboard-quick-links { display:flex; gap:10px; flex-wrap:wrap; margin-top:14px; }
+.dashboard-quick-links button { flex:1; min-width:180px; }
+@media(max-width:480px) {
+  .dash-simple-grid { gap:8px; }
+  .dash-simple-grid .stat-card { padding:13px; }
+  .dash-simple-grid .stat-card strong { font-size:1.18rem; }
+  .dashboard-quick-links { flex-direction:column; }
+}
