@@ -317,12 +317,12 @@ async function fetchGeckoPoolsForMints(mints, statuses) {
   const selected = mints.slice(0, 8);
   const results = await Promise.all(selected.map(async mint => {
     try {
-      const response = await fetch(`https://api.geckoterminal.com/api/v2/networks/solana/tokens/${mint}/pools?page=1`, {
+      const result = await fetchProviderJson(env, `gecko-pools-${mint}`, `https://api.geckoterminal.com/api/v2/networks/solana/tokens/${mint}/pools?page=1`, {
+        ttlSeconds: 180,
         headers: { accept: "application/json;version=20230203", "user-agent": "MemeIntel/1.0" },
-        signal: AbortSignal.timeout(9000)
+        timeoutMs: 9000
       });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const payload = await response.json();
+      const payload = result.data;
       const pool = (payload.data || []).sort((a,b) => Number(b.attributes?.reserve_in_usd || 0) - Number(a.attributes?.reserve_in_usd || 0))[0];
       if (!pool) return null;
       const a = pool.attributes || {};
@@ -443,9 +443,24 @@ async function discoverTokens(env) {
     fdv: Number(pair.fdv||0), logo: pair.info?.imageUrl || null, ...scorePair(pair)
   }));
 
-  // GeckoTerminal per-mint pools fallback for recent Pump mints discovered by Helius.
-  if (!tokens.length && heliusMints.length) {
-    tokens = await fetchGeckoPoolsForMints(heliusMints.map(item => item.tokenAddress), statuses);
+  // Independently recheck newly discovered Pump.fun mints against GeckoTerminal,
+  // even when unrelated DexScreener/Gecko pools already populate the main scanner.
+  // This is the promotion path from PENDING to a market-backed token.
+  if (heliusMints.length) {
+    const pumpMarketTokens = await fetchGeckoPoolsForMints(heliusMints.map(item => item.tokenAddress), statuses);
+    const byAddress = new Map(tokens.map(token => [token.address, token]));
+    for (const marketToken of pumpMarketTokens) {
+      const existing = byAddress.get(marketToken.address);
+      if (existing) {
+        existing.discoverySources = [...new Set([...(existing.discoverySources || [existing.discoverySource].filter(Boolean)), "pump.fun", "geckoterminal"])];
+        existing.discoverySource = "pump.fun";
+      } else {
+        marketToken.discoverySource = "pump.fun";
+        marketToken.discoverySources = ["pump.fun", "geckoterminal"];
+        tokens.push(marketToken);
+        byAddress.set(marketToken.address, marketToken);
+      }
+    }
   }
 
   // Independent GeckoTerminal discovery feed; do not hide it when DexScreener has results.
