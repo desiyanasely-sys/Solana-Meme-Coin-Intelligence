@@ -22,6 +22,7 @@
       <nav class="nav">
         <button class="nav-item active" data-page="dashboard"><span>▦</span> Dashboard</button>
         <button class="nav-item" data-page="scanner"><span>⌕</span> Early Scanner <i id="nav-count">—</i></button>
+        <button class="nav-item" data-page="signals"><span>⌁</span> Early Signals <i id="signal-count">—</i></button>
         <button class="nav-item" data-page="paper"><span>⇄</span> Paper Trading</button>
         <button class="nav-item" data-page="journal"><span>▤</span> Trading Journal</button>
         <button class="nav-item" data-page="settings"><span>⚙</span> Settings</button>
@@ -56,6 +57,18 @@
         <div class="filter-row"><input id="token-search" type="search" placeholder="Search token name, symbol or mint address…"><select id="score-filter"><option value="0">All scores</option><option value="50">50% and above</option><option value="70">70% and above</option></select><select id="liquidity-filter"><option value="0">Any liquidity</option><option value="10000">$10K+ liquidity</option><option value="25000">$25K+ liquidity</option><option value="50000">$50K+ liquidity</option></select></div>
         <div class="table-wrap"><table><thead><tr><th>TOKEN</th><th>PRICE</th><th>5M BUY / SELL</th><th>5M VOL</th><th>LIQUIDITY</th><th>AGE</th><th>SCORE</th><th>ACTION</th></tr></thead><tbody id="scanner-tokens"><tr><td colspan="8" class="empty">Loading scanner…</td></tr></tbody></table></div>
         <div class="notice">Scanner source: DexScreener latest token-profile and boost feeds plus listed Solana pairs. This feed does not include every new Pump.fun mint; bonding-curve-only launches may not appear until indexed by DexScreener. Scoring evaluates transaction pressure, volume acceleration, liquidity, early price movement, pair age and transaction activity. It does not yet verify unique buyers, wallet independence, smart money or holder distribution. Paid promotion is not awarded score points.</div>
+      </section>
+
+      <section class="page" id="page-signals">
+        <div class="toolbar"><div><h2>Early Signal Intelligence</h2><p>Independent signal layer derived from current 5-minute market metrics. It does not modify the 80-point scanner score.</p></div><button class="secondary-btn" data-goto="scanner">View scanner</button></div>
+        <div class="stats-grid compact">
+          <article class="stat-card"><span>EARLY ACCUMULATION</span><strong id="signal-accumulation">0</strong><small>Buy pressure + volume + liquidity</small></article>
+          <article class="stat-card"><span>BUY PRESSURE</span><strong id="signal-pressure">0</strong><small>Strong buyer imbalance</small></article>
+          <article class="stat-card"><span>VOLUME EXPANSION</span><strong id="signal-volume">0</strong><small>5m volume vs 1h baseline</small></article>
+          <article class="stat-card"><span>MOMENTUM BREAKOUT</span><strong id="signal-breakout">0</strong><small>Positive short-term price movement</small></article>
+        </div>
+        <div class="table-wrap"><table><thead><tr><th>TOKEN</th><th>EARLY SIGNAL</th><th>OBSERVATIONS</th><th>RISK CHECK</th><th>SCANNER SCORE</th></tr></thead><tbody id="signal-rows"><tr><td colspan="5" class="empty">Loading early signals…</td></tr></tbody></table></div>
+        <div class="notice"><b>Signal methodology:</b> Signals are independent descriptive labels, not buy/sell recommendations. They use the latest available snapshot only. “Weak momentum” is a current-condition warning, not a confirmed trend reversal. Unique buyers, wallet concentration and multi-period signal history are not connected. The 80-point scanner score and candidate rules remain unchanged.</div>
       </section>
 
       <section class="page" id="page-paper">
