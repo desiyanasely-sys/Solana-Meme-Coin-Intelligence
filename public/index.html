@@ -68,6 +68,7 @@
             <div class="quick-amounts"><button data-amount="25">$25</button><button data-amount="50">$50</button><button data-amount="100">$100</button><button data-amount="250">$250</button></div>
             <label>Buy amount (USD)<input id="trade-amount" type="number" min="1" step="any" value="100"></label>
             <div class="form-two"><label>Fee (%)<input id="fee-setting" type="number" min="0" max="5" step="0.05" value="0.50"></label><label>Slippage (%)<input id="slippage-setting" type="number" min="0" max="20" step="0.1" value="1.00"></label></div>
+            <div class="form-two"><label>Take profit (%)<input id="tp-setting" type="number" min="1" max="1000" step="1" value="30"></label><label>Stop loss (%)<input id="sl-setting" type="number" min="1" max="99" step="1" value="15"></label></div>
             <button class="primary-btn full" id="buy-btn">BUY · PAPER TRADE</button>
             <p class="form-hint">Buy orders use the entered price plus simulated slippage and fees. Repeated buys average into the same open token position.</p>
           </article>
