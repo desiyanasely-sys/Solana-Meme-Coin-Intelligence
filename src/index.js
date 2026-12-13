@@ -550,7 +550,9 @@ export default {
                     signature: item.signature,
                     error: tx?.meta?.err || null,
                     createInstructionCount: createInstructions.length,
-                    pumpProgramInstructionCount: pumpInstructions.length,\n                    pumpProgramInstructions: pumpInstructions.slice(0, 4).map(instruction => ({ dataPrefix: String(instruction?.data || "").slice(0, 16), accountIndexes: instruction?.accounts || [] })),\n                    createInstructions: createInstructions.slice(0, 2).map(instruction => ({
+                    pumpProgramInstructionCount: pumpInstructions.length,
+                    pumpProgramInstructions: pumpInstructions.slice(0, 4).map(instruction => ({ dataPrefix: String(instruction?.data || "").slice(0, 16), accountIndexes: instruction?.accounts || [] })),
+                    createInstructions: createInstructions.slice(0, 2).map(instruction => ({
                       parsedType: instruction?.parsed?.type || null,
                       programId: instruction?.programId || null,
                       dataPrefix: String(instruction?.data || "").slice(0, 16),
