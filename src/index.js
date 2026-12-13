@@ -666,7 +666,26 @@ export default {
             ["helius", async () => {
               if (!env.HELIUS_API_KEY) throw new Error("HELIUS_API_KEY missing in Worker environment");
               const result = await heliusRpc(env, "getSignaturesForAddress", [PUMP_FUN_PROGRAM_ID, { limit: 5, commitment: "confirmed" }]);
-              return { signatures: Array.isArray(result) ? result.length : 0 };
+              const signatures = Array.isArray(result) ? result : [];
+              const pending = env.PUMP_STATE ? await env.PUMP_STATE.get("pump:pending", "json") : [];
+              const sampleSignature = Array.isArray(pending) && pending.length ? pending[0] : signatures[0]?.signature;
+              let transaction = { checked: false };
+              if (sampleSignature) {
+                const tx = await heliusRpc(env, "getTransaction", [sampleSignature, { encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 0 }]);
+                const logs = tx?.meta?.logMessages || [];
+                const message = tx?.transaction?.message;
+                const instructions = [...(message?.instructions || []), ...((tx?.meta?.innerInstructions || []).flatMap(group => group.instructions || []))];
+                transaction = {
+                  checked: true,
+                  available: Boolean(tx),
+                  metaAvailable: Boolean(tx?.meta),
+                  failed: Boolean(tx?.meta?.err),
+                  createLog: logs.some(line => /Instruction: Create(?:V2)?/i.test(line)),
+                  pumpProgramInstructions: instructions.filter(instruction => (instruction.programId?.toString?.() || instruction.programId) === PUMP_FUN_PROGRAM_ID).length,
+                  extractedMintCount: tx ? collectPumpCreateMints(tx).length : 0
+                };
+              }
+              return { signatures: signatures.length, pendingSignatures: Array.isArray(pending) ? pending.length : 0, transaction };
             }],
             ["dexScreener", async () => {
               const result = await fetchProviderJson(env, "feed-latestProfiles", "https://api.dexscreener.com/token-profiles/latest/v1", { ttlSeconds: 300 });
