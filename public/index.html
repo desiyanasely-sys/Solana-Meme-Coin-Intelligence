@@ -189,6 +189,24 @@
       <section class="page" id="page-journal">
         <div class="toolbar"><div><h2>Trading Journal</h2><p>Every simulated buy and sell, including fees and realized P&amp;L.</p></div><button class="secondary-btn" id="export-journal">↓ Export CSV</button></div>
         <div class="stats-grid compact"><article class="stat-card"><span>CLOSED TRADES</span><strong id="journal-closed">0</strong></article><article class="stat-card"><span>WIN RATE</span><strong id="journal-winrate">0%</strong></article><article class="stat-card"><span>REALIZED P&amp;L</span><strong id="journal-realized">$0.00</strong></article><article class="stat-card"><span>TOTAL FEES</span><strong id="journal-fees">$0.00</strong></article></div>
+        <section class="journal-performance">
+          <div class="section-heading"><div><h3>Performance Analytics</h3><p>Statistics calculated from recorded SELL events. Partial exits are counted as separate events.</p></div></div>
+          <div class="stats-grid journal-stats-grid">
+            <article class="stat-card"><span>PROFIT FACTOR</span><strong id="journal-profit-factor">—</strong><small>Gross profit ÷ gross loss</small></article>
+            <article class="stat-card"><span>AVERAGE WIN</span><strong id="journal-avg-win">—</strong><small>Average profitable SELL</small></article>
+            <article class="stat-card"><span>AVERAGE LOSS</span><strong id="journal-avg-loss">—</strong><small>Average losing SELL</small></article>
+            <article class="stat-card"><span>BEST SELL</span><strong id="journal-best">—</strong><small>Highest realized result</small></article>
+            <article class="stat-card"><span>WORST SELL</span><strong id="journal-worst">—</strong><small>Lowest realized result</small></article>
+            <article class="stat-card"><span>AVERAGE SELL</span><strong id="journal-average">—</strong><small>Average realized result</small></article>
+            <article class="stat-card"><span>GROSS PROFIT</span><strong id="journal-gross-profit">—</strong><small>Sum of winning exits</small></article>
+            <article class="stat-card"><span>GROSS LOSS</span><strong id="journal-gross-loss">—</strong><small>Sum of losing exits</small></article>
+            <article class="stat-card"><span>REALIZED ROI</span><strong id="journal-roi">—</strong><small>Realized P&amp;L ÷ starting balance</small></article>
+            <article class="stat-card"><span>MAX DRAWDOWN</span><strong id="journal-drawdown">—</strong><small>From realized equity curve</small></article>
+            <article class="stat-card"><span>AUTO SELL EVENTS</span><strong id="journal-auto-sells">0</strong><small>Exit events from auto-managed positions</small></article>
+            <article class="stat-card"><span>MANUAL SELL EVENTS</span><strong id="journal-manual-sells">0</strong><small>Exit events from manual positions</small></article>
+          </div>
+          <div class="journal-chart-panel"><div class="panel-heading"><div><h3>Realized P&amp;L by day</h3><p>Daily net realized results from SELL events.</p></div></div><div id="journal-daily-chart" class="journal-daily-chart"><div class="empty">No realized results yet.</div></div></div>
+        </section>
         <div class="table-wrap"><table><thead><tr><th>TIME</th><th>TYPE</th><th>TOKEN</th><th>PRICE</th><th>QUANTITY</th><th>FEE</th><th>REALIZED P&amp;L</th></tr></thead><tbody id="journal-rows"><tr><td colspan="7" class="empty">No trades recorded yet.</td></tr></tbody></table></div>
       </section>
 
