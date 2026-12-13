@@ -217,8 +217,6 @@ function collectPumpCreateMints(tx) {
   const message = tx.transaction?.message || {};
   const rawKeys = message.accountKeys || [];
   const staticAccountKeys = rawKeys.map(key => typeof key === "string" ? key : (key?.pubkey?.toString?.() || key?.pubkey));
-  // Versioned Solana transactions can reference programs/accounts through
-  // address lookup tables. Their indexes follow static keys, writable, readonly.
   const loaded = tx.meta?.loadedAddresses || {};
   const accountKeys = [
     ...staticAccountKeys,
@@ -230,36 +228,22 @@ function collectPumpCreateMints(tx) {
     ...((tx.meta?.innerInstructions || []).flatMap(group => group.instructions || []))
   ];
   const createDiscriminators = new Set(["24,30,200,40,5,28,7,119", "214,144,76,236,95,139,49,180"]);
-  const createdMints = new Set((tx.meta?.postTokenBalances || []).map(balance => balance.mint).filter(Boolean));
-  // Fallback: Helius signatures are fetched for the Pump.fun program address.
-  // Some json transaction encodings do not expose a resolvable programIdIndex,
-  // but postTokenBalances still contains the actual Pump.fun mint addresses.
-  // Only accept canonical Pump.fun mint suffixes from those program transactions.
-  for (const mint of createdMints) {
-    if (typeof mint === "string" && mint.endsWith("pump") && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) found.add(mint);
-  }
+  const validMint = value => typeof value === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value);
   for (const instruction of instructions) {
     const programId = instruction?.programId?.toString?.() || instruction?.programId ||
       (Number.isInteger(instruction?.programIdIndex) ? accountKeys[instruction.programIdIndex] : null);
     if (programId !== PUMP_FUN_PROGRAM_ID) continue;
-    // Parsed Helius responses expose instruction accounts as public-key strings.
-    // Any canonical "...pump" mint in a Pump.fun program instruction is a
-    // candidate even when the transaction is a buy/sell rather than Create.
-    for (const account of (instruction.accounts || [])) {
-      const address = typeof account === "string" ? account : (account?.pubkey?.toString?.() || account?.pubkey);
-      if (typeof address === "string" && address.endsWith("pump") && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) found.add(address);
-    }
     const data = String(instruction.data || "");
     const discriminator = decodeBase58Bytes(data).slice(0, 8).join(",");
     const parsedType = String(instruction.parsed?.type || "");
     if (!createDiscriminators.has(discriminator) && !/^create(?:_v2)?$/i.test(parsedType)) continue;
+    const parsedInfo = instruction.parsed?.info || {};
+    const parsedMint = parsedInfo.mint || parsedInfo.tokenMint || parsedInfo.mintAccount;
     const rawMint = Array.isArray(instruction.accounts) ? instruction.accounts[0] : null;
-    const mint = typeof rawMint === "number" ? accountKeys[rawMint] :
-      (typeof rawMint === "string" ? rawMint : (rawMint?.pubkey?.toString?.() || rawMint?.pubkey));
-    // The official Pump.fun IDL defines account 0 as the newly-created mint
-    // for both Create and CreateV2. Do not require postTokenBalances: newly
-    // initialized mints can be absent from that optional RPC balance array.
-    if (mint && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) found.add(mint);
+    const mint = validMint(parsedMint) ? parsedMint :
+      (typeof rawMint === "number" ? accountKeys[rawMint] :
+      (typeof rawMint === "string" ? rawMint : (rawMint?.pubkey?.toString?.() || rawMint?.pubkey)));
+    if (validMint(mint)) found.add(mint);
   }
   return [...found];
 }
@@ -305,8 +289,11 @@ async function discoverPumpMints(env, statuses) {
     ));
 
     const retainedStored = await env.PUMP_STATE.get("pump:v2:retained", "json");
+    // Ignore entries created by earlier heuristic scans. Only retain mints
+    // explicitly confirmed by a Pump.fun Create/CreateV2 instruction.
     const retained = new Map((Array.isArray(retainedStored) ? retainedStored : [])
-      .filter(item => item?.tokenAddress).map(item => [item.tokenAddress, item]));
+      .filter(item => item?.tokenAddress && item?.verifiedCreate === true)
+      .map(item => [item.tokenAddress, item]));
     const completed = new Set();
     let transactionErrors = 0;
     let mintsAdded = 0;
@@ -327,6 +314,7 @@ async function discoverPumpMints(env, statuses) {
           tokenAddress: mint,
           chainId: "solana",
           discoveredBy: "helius-pump-program",
+          verifiedCreate: true,
           signature: result.signature,
           firstSeenAt: previous?.firstSeenAt || new Date().toISOString(),
           lastSeenAt: new Date().toISOString()
