@@ -318,12 +318,20 @@ async function discoverPumpMints(env, statuses) {
       return true;
     });
 
-    const batch = queue.slice(0, 50);
-    const txs = await Promise.all(batch.map(signature =>
-      heliusRpc(env, "getTransaction", [signature, {
-        encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 1
-      }]).then(tx => ({ signature, tx })).catch(error => ({ signature, error: error.message }))
-    ));
+    const batch = queue.slice(0, 20);
+    // Helius rate-limits large parallel getTransaction bursts (HTTP 429).
+    // Keep concurrency low and spread requests into small chunks.
+    const txs = [];
+    for (let offset = 0; offset < batch.length; offset += 4) {
+      const chunk = batch.slice(offset, offset + 4);
+      const results = await Promise.all(chunk.map(signature =>
+        heliusRpc(env, "getTransaction", [signature, {
+          encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 1
+        }]).then(tx => ({ signature, tx })).catch(error => ({ signature, error: error.message }))
+      ));
+      txs.push(...results);
+      if (offset + 4 < batch.length) await new Promise(resolve => setTimeout(resolve, 200));
+    }
 
     const retainedStored = await env.PUMP_STATE.get("pump:v2:retained", "json");
     // Ignore entries created by earlier heuristic scans. Only retain mints
