@@ -21,8 +21,9 @@ function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;"
 function nav(page) {
   document.querySelectorAll(".page").forEach(el => el.classList.toggle("active", el.id === `page-${page}`));
   document.querySelectorAll(".nav-item").forEach(el => el.classList.toggle("active", el.dataset.page === page));
-  const titles = { dashboard:"Dashboard", scanner:"Early Scanner", paper:"Paper Trading", journal:"Trading Journal", settings:"Settings" };
+  const titles = { dashboard:"Dashboard", scanner:"Early Scanner", signals:"Early Signal Intelligence", paper:"Paper Trading", journal:"Trading Journal", settings:"Settings" };
   $("page-title").textContent = titles[page] || "Dashboard";
+  if (page === "signals") renderEarlySignals();
   if (page === "paper") renderPaper();
   if (page === "journal") renderJournal();
   if (page === "settings") renderSettings();
@@ -107,6 +108,60 @@ function tokenRow(token, scanner = false) {
 function renderTokenTables() {
   $("dashboard-tokens").innerHTML = tokens.slice(0,8).map(t => tokenRow(t)).join("") || '<tr><td colspan="6" class="empty">No Solana pairs found from the provider right now.</td></tr>';
   filterScanner();
+  renderEarlySignals();
+}
+
+function deriveEarlySignals(token) {
+  const m = token.metrics || {};
+  const pressure = Number(m.buyPressure || 0);
+  const buys = Number(m.buys5m || 0);
+  const sells = Number(m.sells5m || 0);
+  const volume = Number(m.volume5m || 0);
+  const acceleration = Number(m.volumeAcceleration || 0);
+  const liquidity = Number(m.liquidityUsd || 0);
+  const change = Number(m.change5m || 0);
+  const age = m.ageMinutes == null ? null : Number(m.ageMinutes);
+  const signals = [];
+
+  if (pressure >= 55 && acceleration >= 1.5 && liquidity >= 10000 && age !== null && age <= 180) {
+    signals.push({ name:"EARLY ACCUMULATION", tone:"signal-strong", evidence:`${pressure.toFixed(1)}% buy pressure · ${acceleration.toFixed(2)}× volume · ${money(liquidity)} liquidity` });
+  }
+  if (pressure >= 65 && buys >= 8 && buys > sells) {
+    signals.push({ name:"INCREASING BUY PRESSURE", tone:"signal-positive", evidence:`${buys} buys / ${sells} sells · ${pressure.toFixed(1)}% buy pressure` });
+  }
+  if (acceleration >= 2 && volume > 0) {
+    signals.push({ name:"VOLUME EXPANSION", tone:"signal-info", evidence:`${money(volume)} 5m volume · ${acceleration.toFixed(2)}× 1h baseline` });
+  }
+  if (change >= 5 && change <= 20 && pressure >= 55 && acceleration >= 1.5) {
+    signals.push({ name:"MOMENTUM BREAKOUT", tone:"signal-positive", evidence:`+${change.toFixed(2)}% in 5m · ${pressure.toFixed(1)}% buy pressure` });
+  }
+  if (pressure < 45 && change < 0) {
+    signals.push({ name:"WEAK MOMENTUM", tone:"signal-warning", evidence:`${pressure.toFixed(1)}% buy pressure · ${change.toFixed(2)}% price change in 5m` });
+  }
+  if (!signals.length) signals.push({ name:"NO CLEAR SIGNAL", tone:"signal-neutral", evidence:"Current snapshot does not meet the signal thresholds." });
+
+  const risks = [];
+  if (liquidity < 10000) risks.push("Low liquidity");
+  if (age !== null && age < 5) risks.push("Very new pool");
+  if (change > 20) risks.push("Rapid price extension");
+  if (pressure < 45) risks.push("Weak buy pressure");
+  if (sells > buys) risks.push("Sells exceed buys");
+  return { signals, risks: risks.length ? risks.join(" · ") : "No basic risk flag from available metrics" };
+}
+
+function renderEarlySignals() {
+  if (!$("signal-rows")) return;
+  const rows = tokens.map(token => ({ token, analysis: deriveEarlySignals(token) }));
+  const count = name => rows.filter(row => row.analysis.signals.some(signal => signal.name === name)).length;
+  $("signal-accumulation").textContent = count("EARLY ACCUMULATION");
+  $("signal-pressure").textContent = count("INCREASING BUY PRESSURE");
+  $("signal-volume").textContent = count("VOLUME EXPANSION");
+  $("signal-breakout").textContent = count("MOMENTUM BREAKOUT");
+  $("signal-count").textContent = rows.filter(row => row.analysis.signals.some(s => s.name !== "NO CLEAR SIGNAL")).length;
+  $("signal-rows").innerHTML = rows.map(({token,analysis}) => {
+    const signalTags = analysis.signals.map(s => `<span class="signal-tag ${s.tone}">${s.name}</span>`).join(" ");
+    return `<tr><td><div class="token-cell"><span><b class="token-name">${esc(token.symbol)}</b><small class="token-sub">${shortAddress(token.address)}</small></span></div></td><td><div class="signal-stack">${signalTags}</div></td><td>${analysis.signals.map(s => esc(s.evidence)).join("<br>")}</td><td class="signal-risk">${esc(analysis.risks)}</td><td class="score">${token.scorePercent}%<small class="token-sub">${token.score}/80 pts</small></td></tr>`;
+  }).join("") || '<tr><td colspan="5" class="empty">No token data available for signal analysis.</td></tr>';
 }
 function filterScanner() {
   const query = ($("token-search")?.value || "").toLowerCase();
