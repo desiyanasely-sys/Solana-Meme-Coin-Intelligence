@@ -27,3 +27,19 @@
 }
 
 .signal-data-status{margin:12px 0;padding:11px 13px;border:1px solid #805c25;background:#332716;color:#ffd28a;border-radius:7px;font:10px/1.5 "DM Mono",monospace}.signal-data-status[hidden]{display:none}
+
+/* Early Signals: full-width mobile-friendly token cards */
+#page-signals .signal-card-list{display:grid;grid-template-columns:1fr;gap:14px;width:100%;min-width:0}
+#page-signals .signal-card{display:flex;flex-direction:column;gap:14px;min-width:0;width:100%;padding:17px;background:var(--panel);border:1px solid var(--line);border-radius:13px;overflow:hidden}
+#page-signals .signal-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+#page-signals .signal-card-head .token-name{display:block;font-size:17px;line-height:1.3;overflow-wrap:anywhere}
+#page-signals .signal-score-badge{flex:0 0 auto;text-align:right;color:#55d6a6;font: bold 18px "DM Mono",monospace}
+#page-signals .signal-score-badge small{display:block;margin-top:4px;color:var(--muted);font-size:10px;font-weight:400}
+#page-signals .signal-card-section{display:flex;flex-direction:column;gap:7px;min-width:0}
+#page-signals .signal-card-label{color:#718199;font:9px "DM Mono",monospace;letter-spacing:1px}
+#page-signals .signal-card-section p{margin:0;color:var(--text);font-size:12px;line-height:1.6;overflow-wrap:anywhere;white-space:normal}
+#page-signals .signal-card-section .signal-risk{color:#d5b77f;font:11px/1.6 "DM Mono",monospace;min-width:0}
+#page-signals .signal-card .signal-stack{min-width:0}
+#page-signals .signal-paper-btn{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:46px;padding:0 15px;border:1px solid #287e67;border-radius:9px;background:#12352e;color:#8ce5c2;font-weight:700;font-size:12px;letter-spacing:.5px}
+#page-signals .signal-paper-btn span{font-size:18px}
+@media(max-width:720px){#page-signals .signal-card{padding:16px;gap:13px}#page-signals .signal-card-head .token-name{font-size:18px}#page-signals .signal-card-section p{font-size:13px}#page-signals .signal-paper-btn{min-height:49px}}
