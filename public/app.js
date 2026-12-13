@@ -23,9 +23,10 @@ function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;"
 function nav(page) {
   document.querySelectorAll(".page").forEach(el => el.classList.toggle("active", el.id === `page-${page}`));
   document.querySelectorAll(".nav-item").forEach(el => el.classList.toggle("active", el.dataset.page === page));
-  const titles = { dashboard:"Dashboard", scanner:"Early Scanner", project:"Project Details", signals:"Early Signal Intelligence", paper:"Paper Trading", journal:"Trading Journal", settings:"Settings" };
+  const titles = { dashboard:"Dashboard", scanner:"Early Scanner", project:"Project Details", signals:"Early Signal Intelligence", paper:"Paper Trading", journal:"Trading Journal", risk:"Token Risk Analysis", settings:"Settings" };
   $("page-title").textContent = titles[page] || "Dashboard";
   if (page === "signals") renderEarlySignals();
+  if (page === "risk") renderTokenRisk();
   if (page === "paper") renderPaper();
   if (page === "journal") renderJournal();
   if (page === "settings") renderSettings();
@@ -218,6 +219,64 @@ function renderEarlySignals() {
     nav("paper");
     notify(`Paper trade prepared: ${token.symbol}`);
   }));
+}
+function analyzeTokenRisk(token) {
+  const m = token.metrics || {};
+  const flags = [];
+  const unknown = [];
+  const liquidity = Number(m.liquidityUsd || 0);
+  const buys = Number(m.buys5m || 0), sells = Number(m.sells5m || 0);
+  const pressure = Number(m.buyPressure || 0);
+  const age = m.ageMinutes == null ? null : Number(m.ageMinutes);
+  const chain = token.onChain || {};
+  let high = false, review = false;
+
+  if (liquidity <= 0) { unknown.push("Liquidity unavailable"); }
+  else if (liquidity < 5000) { flags.push("Very low liquidity"); high = true; }
+  else if (liquidity < 10000) { flags.push("Low liquidity"); review = true; }
+  if (age === null) unknown.push("Pool age unavailable");
+  else if (age < 5) { flags.push("Very new pool (<5m)"); review = true; }
+  if (buys + sells > 0 && sells > buys) { flags.push("5m sells exceed buys"); review = true; }
+  if (buys + sells > 0 && pressure < 40) { flags.push("Weak buy pressure"); review = true; }
+  if (chain.dataAvailable) {
+    if (chain.mintAuthority) { flags.push("Mint authority active"); high = true; }
+    if (chain.freezeAuthority) { flags.push("Freeze authority active"); high = true; }
+    if (!chain.mintAuthority && !chain.freezeAuthority) flags.push("No active mint/freeze authority reported");
+  } else {
+    unknown.push("Mint/freeze authority not verified");
+  }
+  unknown.push("Holder concentration and top-wallet ownership unavailable");
+  unknown.push("LP lock/burn and sell simulation unavailable");
+  const level = high ? "high" : (review ? "review" : "unverified");
+  return { level, flags, unknown, liquidity, age, buys, sells, pressure, chain };
+}
+function renderTokenRisk() {
+  const cards = $("risk-cards");
+  if (!cards) return;
+  const query = ($("risk-search")?.value || "").trim().toLowerCase();
+  const filter = $("risk-filter")?.value || "all";
+  const analyses = tokens.map(token => ({ token, risk: analyzeTokenRisk(token) }));
+  $("risk-reviewed").textContent = analyses.length;
+  $("risk-high").textContent = analyses.filter(x => x.risk.level === "high").length;
+  $("risk-review").textContent = analyses.filter(x => x.risk.level === "review").length;
+  $("risk-unverified").textContent = analyses.filter(x => x.risk.unknown.length > 0).length;
+  const shown = analyses.filter(({token,risk}) => {
+    const matches = (token.name + " " + token.symbol + " " + token.address).toLowerCase().includes(query);
+    return matches && (filter === "all" || risk.level === filter);
+  });
+  cards.innerHTML = shown.map(({token,risk}) => {
+    const label = risk.level === "high" ? "HIGH RISK" : risk.level === "review" ? "REVIEW REQUIRED" : "NOT VERIFIED";
+    const flags = risk.flags.length ? risk.flags.map(x => `<li>${esc(x)}</li>`).join("") : "<li>No critical flag detected in available fields</li>";
+    const unknown = risk.unknown.map(x => `<li>${esc(x)}</li>`).join("");
+    return `<article class="panel risk-card">
+      <div class="risk-card-head"><div><button class="project-link" data-risk-project="${esc(token.address)}">${esc(token.name || token.symbol || "Unknown token")}</button><small class="token-sub">${esc(token.symbol || "—")} · ${shortAddress(token.address)}</small></div><span class="risk-badge risk-${risk.level}">${label}</span></div>
+      <div class="risk-metrics"><div><span>LIQUIDITY</span><b>${money(risk.liquidity)}</b></div><div><span>POOL AGE</span><b>${risk.age === null ? "Unknown" : risk.age + "m"}</b></div><div><span>5M BUY / SELL</span><b>${risk.buys} / ${risk.sells}</b></div><div><span>BUY PRESSURE</span><b>${pct(risk.pressure)}</b></div></div>
+      <div class="risk-findings"><b>Observed flags</b><ul>${flags}</ul></div>
+      <div class="risk-findings risk-unknown"><b>Not yet verified</b><ul>${unknown}</ul></div>
+      <button class="small-btn" data-risk-project="${esc(token.address)}">Open token details →</button>
+    </article>`;
+  }).join("") || '<div class="empty">No tokens match this risk filter in the current scanner snapshot.</div>';
+  document.querySelectorAll("[data-risk-project]").forEach(btn => btn.addEventListener("click", () => openProjectDetails(btn.dataset.riskProject)));
 }
 function filterScanner() {
   const query = ($("token-search")?.value || "").toLowerCase();
@@ -436,6 +495,9 @@ function exportCsv() {
 $("buy-btn").addEventListener("click", openPosition);
 $("refresh-btn").addEventListener("click", loadTokens);
 $("scanner-refresh").addEventListener("click", loadTokens);
+$("risk-refresh")?.addEventListener("click", loadTokens);
+$("risk-search")?.addEventListener("input", renderTokenRisk);
+$("risk-filter")?.addEventListener("change", renderTokenRisk);
 $("token-search").addEventListener("input", filterScanner);
 $("score-filter").addEventListener("change", filterScanner);
 $("liquidity-filter").addEventListener("change", filterScanner);
