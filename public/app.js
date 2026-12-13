@@ -1,0 +1,196 @@
+const $ = (id) => document.getElementById(id);
+const STORE_KEY = "smci-paper-account-v1";
+const STARTING_BALANCE = 10000;
+let tokens = [];
+let account = loadAccount();
+
+function loadAccount() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORE_KEY));
+    if (saved && Array.isArray(saved.positions) && Array.isArray(saved.trades)) return saved;
+  } catch {}
+  return { initialBalance: STARTING_BALANCE, cash: STARTING_BALANCE, positions: [], trades: [], settings: { fee: 0.5, slippage: 1 } };
+}
+function saveAccount() { localStorage.setItem(STORE_KEY, JSON.stringify(account)); }
+function money(n) { return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: n < 1 ? 6 : 2 }).format(Number(n || 0)); }
+function compact(n) { return Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 }).format(Number(n || 0)); }
+function pct(n) { return `${Number(n || 0).toFixed(1)}%`; }
+function shortAddress(a) { return a ? `${a.slice(0,5)}…${a.slice(-5)}` : "—"; }
+function notify(message) { const el = $("toast"); el.textContent = message; el.classList.add("show"); setTimeout(() => el.classList.remove("show"), 2600); }
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c])); }
+function nav(page) {
+  document.querySelectorAll(".page").forEach(el => el.classList.toggle("active", el.id === `page-${page}`));
+  document.querySelectorAll(".nav-item").forEach(el => el.classList.toggle("active", el.dataset.page === page));
+  const titles = { dashboard:"Dashboard", scanner:"Early Scanner", paper:"Paper Trading", journal:"Trading Journal", settings:"Settings" };
+  $("page-title").textContent = titles[page] || "Dashboard";
+  if (page === "paper") renderPaper();
+  if (page === "journal") renderJournal();
+  if (page === "settings") renderSettings();
+}
+document.querySelectorAll("[data-page]").forEach(el => el.addEventListener("click", e => { e.preventDefault(); nav(el.dataset.page); }));
+document.querySelectorAll("[data-goto]").forEach(el => el.addEventListener("click", () => nav(el.dataset.goto)));
+
+async function loadTokens() {
+  $("connection-label").textContent = "Loading live market data";
+  $("dashboard-tokens").innerHTML = '<tr><td colspan="6" class="empty">Loading market data…</td></tr>';
+  $("scanner-tokens").innerHTML = '<tr><td colspan="8" class="empty">Loading scanner…</td></tr>';
+  try {
+    const response = await fetch("/api/tokens", { cache: "no-store" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Market data unavailable");
+    tokens = data.tokens || [];
+    $("connection-label").textContent = "Market data connected";
+    $("nav-count").textContent = tokens.length;
+    renderTokenTables();
+    renderDashboard();
+    renderPaper();
+  } catch (error) {
+    $("connection-label").textContent = "Market data unavailable";
+    $("dashboard-tokens").innerHTML = `<tr><td colspan="6" class="empty">${esc(error.message)} · Retry refresh.</td></tr>`;
+    $("scanner-tokens").innerHTML = `<tr><td colspan="8" class="empty">${esc(error.message)} · Retry refresh.</td></tr>`;
+    notify("Could not refresh market data");
+  }
+}
+function tokenRow(token, scanner = false) {
+  const m = token.metrics;
+  const logo = token.logo ? `<img src="${esc(token.logo)}" alt="" loading="lazy" onerror="this.remove()">` : esc((token.symbol || "?").slice(0,2));
+  const status = token.candidate ? '<span class="tag">EARLY CANDIDATE*</span>' : '<span class="tag watch">WATCH</span>';
+  const action = `<button class="small-btn" data-trade="${esc(token.address)}">Paper BUY</button>`;
+  if (!scanner) return `<tr><td><div class="token-cell"><span class="token-avatar">${logo}</span><span><b class="token-name">${esc(token.symbol)}</b><small class="token-sub">${esc(token.name)}</small></span></div></td><td>${money(token.priceUsd)}</td><td class="${m.buyPressure >= 0 ? "positive" : "negative"}">${pct(m.buyPressure)}</td><td>${money(m.liquidityUsd)}</td><td class="score">${token.scorePercent}%</td><td>${status}</td></tr>`;
+  return `<tr><td><div class="token-cell"><span class="token-avatar">${logo}</span><span><b class="token-name">${esc(token.symbol)}</b><small class="token-sub" title="${esc(token.address)}">${shortAddress(token.address)}</small></span></div></td><td>${money(token.priceUsd)}</td><td>${m.buys5m} / ${m.sells5m}<small class="token-sub">${pct(m.buyPressure)} buy pressure</small></td><td>${money(m.volume5m)}</td><td>${money(m.liquidityUsd)}</td><td>${m.ageMinutes == null ? "—" : m.ageMinutes + "m"}</td><td class="score">${token.scorePercent}%<small class="token-sub">${token.score}/80 pts</small></td><td>${action}</td></tr>`;
+}
+function renderTokenTables() {
+  $("dashboard-tokens").innerHTML = tokens.slice(0,8).map(t => tokenRow(t)).join("") || '<tr><td colspan="6" class="empty">No Solana pairs found from the provider right now.</td></tr>';
+  filterScanner();
+  document.querySelectorAll("[data-trade]").forEach(btn => btn.addEventListener("click", () => {
+    const token = tokens.find(t => t.address === btn.dataset.trade);
+    if (!token) return;
+    $("trade-mint").value = token.address;
+    $("trade-symbol").value = token.symbol;
+    $("trade-price").value = token.priceUsd || "";
+    nav("paper");
+  }));
+}
+function filterScanner() {
+  const query = ($("token-search")?.value || "").toLowerCase();
+  const minScore = Number($("score-filter")?.value || 0);
+  const minLiq = Number($("liquidity-filter")?.value || 0);
+  const filtered = tokens.filter(t => (t.symbol + " " + t.name + " " + t.address).toLowerCase().includes(query) && t.scorePercent >= minScore && t.metrics.liquidityUsd >= minLiq);
+  $("scanner-tokens").innerHTML = filtered.map(t => tokenRow(t, true)).join("") || '<tr><td colspan="8" class="empty">No token matches these filters.</td></tr>';
+  document.querySelectorAll("[data-trade]").forEach(btn => btn.addEventListener("click", () => {
+    const token = tokens.find(t => t.address === btn.dataset.trade);
+    if (!token) return;
+    $("trade-mint").value = token.address; $("trade-symbol").value = token.symbol; $("trade-price").value = token.priceUsd || ""; nav("paper");
+  }));
+}
+function positionValue(pos) { const t = tokens.find(x => x.address === pos.mint); return t?.priceUsd || pos.lastPrice || pos.avgPrice; }
+function positionPnl(pos) { const price = positionValue(pos); return (price - pos.avgPrice) * pos.quantity - pos.entryFees; }
+function totalEquity() { return account.cash + account.positions.reduce((sum,p) => sum + positionValue(p) * p.quantity, 0); }
+function renderDashboard() {
+  const openPnl = account.positions.reduce((s,p) => s + positionPnl(p), 0);
+  $("dash-balance").textContent = money(totalEquity());
+  $("dash-open").textContent = account.positions.length;
+  $("dash-pnl").textContent = money(openPnl);
+  $("dash-pnl").className = openPnl >= 0 ? "positive" : "negative";
+  $("dash-candidates").textContent = tokens.filter(t => t.candidate).length;
+}
+function renderPaper() {
+  $("paper-balance").textContent = money(account.cash);
+  $("open-positions").innerHTML = account.positions.map(pos => {
+    const price = positionValue(pos), pnl = positionPnl(pos), value = price * pos.quantity;
+    return `<div class="position-card"><div class="position-top"><b>${esc(pos.symbol)}</b><span class="${pnl >= 0 ? "positive" : "negative"}">${money(pnl)} (${pct(pos.avgPrice ? pnl / (pos.avgPrice * pos.quantity) * 100 : 0)})</span></div><small class="token-sub">${shortAddress(pos.mint)} · ${pos.entries.length} entries</small><div class="position-metrics"><span>Avg entry <b>${money(pos.avgPrice)}</b></span><span>Mark <b>${money(price)}</b></span><span>Value <b>${money(value)}</b></span></div><div class="position-actions"><button data-sell="25" data-mint="${esc(pos.mint)}">Sell 25%</button><button data-sell="50" data-mint="${esc(pos.mint)}">Sell 50%</button><button class="sell-all" data-sell="100" data-mint="${esc(pos.mint)}">Sell 100%</button></div></div>`;
+  }).join("") || '<div class="empty">No open positions yet. Select a token from the scanner or enter a mint address.</div>';
+  document.querySelectorAll("[data-sell]").forEach(btn => btn.addEventListener("click", () => closePosition(btn.dataset.mint, Number(btn.dataset.sell))));
+  renderDashboard();
+}
+function openPosition() {
+  const mint = $("trade-mint").value.trim(), symbol = $("trade-symbol").value.trim().toUpperCase() || "TOKEN";
+  const price = Number($("trade-price").value), amount = Number($("trade-amount").value);
+  const feeRate = Number($("fee-setting").value) / 100, slipRate = Number($("slippage-setting").value) / 100;
+  if (mint.length < 32 || mint.length > 44) return notify("Enter a valid Solana mint address");
+  if (!(price > 0) || !(amount > 0)) return notify("Enter a valid token price and buy amount");
+  const fillPrice = price * (1 + slipRate), fee = amount * feeRate, total = amount + fee;
+  if (total > account.cash) return notify("Insufficient virtual balance");
+  const quantity = amount / fillPrice;
+  let pos = account.positions.find(p => p.mint === mint);
+  if (!pos) { pos = { mint, symbol, quantity: 0, avgPrice: 0, entryFees: 0, entries: [], lastPrice: price }; account.positions.push(pos); }
+  const previousCost = pos.avgPrice * pos.quantity;
+  pos.quantity += quantity;
+  pos.avgPrice = (previousCost + amount) / pos.quantity;
+  pos.entryFees += fee;
+  pos.lastPrice = price;
+  pos.entries.push({ price: fillPrice, amount, quantity, fee, time: new Date().toISOString() });
+  account.cash -= total;
+  account.trades.unshift({ time: new Date().toISOString(), type: "BUY", mint, symbol, price: fillPrice, quantity, fee, realized: 0, amount });
+  saveAccount(); renderPaper(); renderJournal(); renderDashboard();
+  notify(`Paper BUY recorded: ${symbol}`);
+}
+function closePosition(mint, percentToSell) {
+  const index = account.positions.findIndex(p => p.mint === mint);
+  if (index < 0) return;
+  const pos = account.positions[index], marketPrice = positionValue(pos);
+  const slipRate = Number($("slippage-setting").value || account.settings.slippage) / 100;
+  const feeRate = Number($("fee-setting").value || account.settings.fee) / 100;
+  const fillPrice = marketPrice * (1 - slipRate), quantity = pos.quantity * percentToSell / 100;
+  const gross = fillPrice * quantity, fee = gross * feeRate;
+  const allocatedEntryFees = pos.entryFees * (quantity / pos.quantity);
+  const realized = (fillPrice - pos.avgPrice) * quantity - allocatedEntryFees - fee;
+  account.cash += gross - fee;
+  pos.quantity -= quantity; pos.entryFees -= allocatedEntryFees;
+  account.trades.unshift({ time: new Date().toISOString(), type: "SELL", mint, symbol: pos.symbol, price: fillPrice, quantity, fee, realized, amount: gross });
+  if (pos.quantity <= 1e-12) account.positions.splice(index, 1);
+  saveAccount(); renderPaper(); renderJournal(); renderDashboard();
+  notify(`Paper SELL recorded: ${pos.symbol} · P&L ${money(realized)}`);
+}
+function renderJournal() {
+  const sells = account.trades.filter(t => t.type === "SELL");
+  const wins = sells.filter(t => t.realized > 0).length;
+  const realized = sells.reduce((s,t) => s + t.realized, 0);
+  const fees = account.trades.reduce((s,t) => s + t.fee, 0);
+  $("journal-closed").textContent = sells.length;
+  $("journal-winrate").textContent = sells.length ? pct(wins / sells.length * 100) : "0%";
+  $("journal-realized").textContent = money(realized);
+  $("journal-realized").className = realized >= 0 ? "positive" : "negative";
+  $("journal-fees").textContent = money(fees);
+  $("journal-rows").innerHTML = account.trades.map(t => `<tr><td>${new Date(t.time).toLocaleString()}</td><td class="${t.type === "BUY" ? "positive" : "negative"}">${t.type}</td><td>${esc(t.symbol)}<small class="token-sub">${shortAddress(t.mint)}</small></td><td>${money(t.price)}</td><td>${t.quantity.toLocaleString("en-US",{maximumFractionDigits:4})}</td><td>${money(t.fee)}</td><td class="${t.realized >= 0 ? "positive" : "negative"}">${t.type === "SELL" ? money(t.realized) : "—"}</td></tr>`).join("") || '<tr><td colspan="7" class="empty">No trades recorded yet.</td></tr>';
+}
+function renderSettings() {
+  $("starting-balance").value = account.initialBalance;
+  $("default-fee").value = account.settings.fee;
+  $("default-slippage").value = account.settings.slippage;
+}
+function exportCsv() {
+  const rows = [["time","type","mint","symbol","price","quantity","fee","realized_pnl"], ...account.trades.map(t => [t.time,t.type,t.mint,t.symbol,t.price,t.quantity,t.fee,t.realized])];
+  const csv = rows.map(row => row.map(v => `"${String(v ?? "").replace(/"/g,'""')}"`).join(",")).join("\n");
+  const url = URL.createObjectURL(new Blob([csv], { type:"text/csv" }));
+  const a = document.createElement("a"); a.href = url; a.download = "solana-paper-trading-journal.csv"; a.click(); URL.revokeObjectURL(url);
+}
+$("buy-btn").addEventListener("click", openPosition);
+$("refresh-btn").addEventListener("click", loadTokens);
+$("scanner-refresh").addEventListener("click", loadTokens);
+$("token-search").addEventListener("input", filterScanner);
+$("score-filter").addEventListener("change", filterScanner);
+$("liquidity-filter").addEventListener("change", filterScanner);
+document.querySelectorAll("[data-amount]").forEach(btn => btn.addEventListener("click", () => $("trade-amount").value = btn.dataset.amount));
+$("export-journal").addEventListener("click", exportCsv);
+$("save-settings").addEventListener("click", () => {
+  const start = Number($("starting-balance").value), fee = Number($("default-fee").value), slip = Number($("default-slippage").value);
+  if (!(start >= 100) || fee < 0 || fee > 5 || slip < 0 || slip > 20) return notify("Check settings values");
+  if (account.positions.length || account.trades.length) return notify("Reset account before changing starting balance");
+  account.initialBalance = start; account.cash = start; account.settings = { fee, slippage: slip };
+  $("fee-setting").value = fee; $("slippage-setting").value = slip;
+  saveAccount(); renderPaper(); renderDashboard(); notify("Settings saved");
+});
+$("reset-account").addEventListener("click", () => {
+  if (!confirm("Reset all paper positions, trades and balance? This cannot be undone.")) return;
+  account = { initialBalance: Number($("starting-balance").value) || STARTING_BALANCE, cash: Number($("starting-balance").value) || STARTING_BALANCE, positions: [], trades: [], settings: { fee: Number($("default-fee").value) || .5, slippage: Number($("default-slippage").value) || 1 } };
+  saveAccount(); renderPaper(); renderJournal(); renderDashboard(); notify("Paper account reset");
+});
+async function init() {
+  $("fee-setting").value = account.settings.fee;
+  $("slippage-setting").value = account.settings.slippage;
+  renderDashboard(); renderPaper(); renderJournal(); renderSettings();
+  await loadTokens();
+  setInterval(loadTokens, 60000);
+}
+init();
