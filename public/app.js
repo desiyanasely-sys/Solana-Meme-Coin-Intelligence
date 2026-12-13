@@ -91,14 +91,6 @@ function tokenRow(token, scanner = false) {
 function renderTokenTables() {
   $("dashboard-tokens").innerHTML = tokens.slice(0,8).map(t => tokenRow(t)).join("") || '<tr><td colspan="6" class="empty">No Solana pairs found from the provider right now.</td></tr>';
   filterScanner();
-  document.querySelectorAll("[data-trade]").forEach(btn => btn.addEventListener("click", () => {
-    const token = tokens.find(t => t.address === btn.dataset.trade);
-    if (!token) return;
-    $("trade-mint").value = token.address;
-    $("trade-symbol").value = token.symbol;
-    $("trade-price").value = token.priceUsd || "";
-    nav("paper");
-  }));
 }
 function filterScanner() {
   const query = ($("token-search")?.value || "").toLowerCase();
