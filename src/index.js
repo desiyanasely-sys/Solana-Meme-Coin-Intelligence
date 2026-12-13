@@ -198,6 +198,10 @@ function collectPumpCreateMints(tx) {
   for (const instruction of instructions) {
     const programId = instruction?.programId?.toString?.() || instruction?.programId;
     if (programId !== PUMP_FUN_PROGRAM_ID) continue;
+    const parsedType = String(instruction.parsed?.type || "");
+    const data = String(instruction.data || "");
+    const isCreateInstruction = /create/i.test(parsedType) || data.startsWith("52zoRTfx1nE") || data.startsWith("ctY7UoGVwdd");
+    if (!isCreateInstruction) continue;
     const info = instruction.parsed?.info || {};
     const accounts = Array.isArray(instruction.accounts) ? instruction.accounts : [];
     const candidates = [info.mint, info.tokenMint, accounts[0]?.pubkey || accounts[0]];
