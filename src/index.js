@@ -528,6 +528,20 @@ export default {
         return json({ error: error.message || "Unable to load market data" }, 502);
       }
     }
-    return env.ASSETS.fetch(request);
+    // Always revalidate the app shell and frontend bundle so mobile Safari
+    // cannot keep an older Paper Trading form after a deployment.
+    const assetResponse = await env.ASSETS.fetch(request);
+    const assetHeaders = new Headers(assetResponse.headers);
+    if (url.pathname === "/" || url.pathname.endsWith(".html") || url.pathname.endsWith(".js") || url.pathname.endsWith(".css")) {
+      assetHeaders.set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+      assetHeaders.set("Pragma", "no-cache");
+      assetHeaders.set("Expires", "0");
+    }
+    assetHeaders.set("X-App-Version", "paper-risk-2026-12-13");
+    return new Response(assetResponse.body, {
+      status: assetResponse.status,
+      statusText: assetResponse.statusText,
+      headers: assetHeaders
+    });
   }
 };
