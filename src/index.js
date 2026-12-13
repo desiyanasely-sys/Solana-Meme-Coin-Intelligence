@@ -377,6 +377,49 @@ async function discoverTokens(env) {
     }
   }
 
+  // Final discovery fallback: Jupiter Token API recent listings.
+  // One request per cached scan; keyless usage is deliberately rate-limited.
+  if (!tokens.length) {
+    try {
+      const response = await fetch("https://api.jup.ag/tokens/v2/recent", {
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const recent = await response.json();
+      const rows = Array.isArray(recent) ? recent : (Array.isArray(recent.data) ? recent.data : []);
+      const mapped = rows.slice(0, 30).filter(item => item?.id).map(item => {
+        const stats = item.stats5m || item.stats?.["5m"] || item.stats?.m5 || {};
+        const buys = Number(stats.numBuys ?? stats.buys ?? 0);
+        const sells = Number(stats.numSells ?? stats.sells ?? 0);
+        const volume = Number(stats.volume ?? stats.volumeUsd ?? stats.volume_usd ?? 0);
+        const priceChange = Number(stats.priceChange ?? stats.price_change ?? 0);
+        const pair = {
+          baseToken: { address: item.id, name: item.name || "Unknown", symbol: item.symbol || "—" },
+          priceUsd: Number(item.usdPrice || 0),
+          marketCap: Number(item.mcap || item.fdv || 0),
+          fdv: Number(item.fdv || 0),
+          liquidity: { usd: Number(item.liquidity || 0) },
+          volume: { m5: volume, h1: Number(item.stats1h?.volume ?? item.stats?.["1h"]?.volume ?? volume * 12) },
+          txns: { m5: { buys, sells } },
+          priceChange: { m5: priceChange, h1: Number(item.stats1h?.priceChange ?? item.stats?.["1h"]?.priceChange ?? 0) },
+          pairCreatedAt: item.createdAt ? Date.parse(item.createdAt) : null
+        };
+        return {
+          address: item.id, name: pair.baseToken.name, symbol: pair.baseToken.symbol,
+          pairAddress: null, dexId: "jupiter", url: `https://jup.ag/tokens/${item.id}`,
+          priceUsd: pair.priceUsd, marketCap: pair.marketCap, fdv: pair.fdv,
+          logo: item.icon || null, ...scorePair(pair),
+          jupiter: { isVerified: Boolean(item.isVerified), organicScore: item.organicScore ?? null, holderCount: item.holderCount ?? null, audit: item.audit || null }
+        };
+      });
+      tokens = mapped.filter(item => item.priceUsd > 0 || item.marketCap > 0 || item.metrics.liquidityUsd > 0);
+      statuses.jupiterRecent = { ok: true, count: tokens.length, note: "Recent token discovery and market metadata from Jupiter; 5m stats are used when supplied by the API." };
+    } catch (error) {
+      statuses.jupiterRecent = { ok: false, error: error.message };
+    }
+  }
+
   tokens = await enrichWithHelius(tokens, env, statuses);
   tokens.sort((a,b)=>b.scorePercent-a.scorePercent);
   return { tokens, sourceStatus: statuses };
