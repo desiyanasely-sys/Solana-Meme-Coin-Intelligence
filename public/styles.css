@@ -213,3 +213,18 @@
   .journal-daily-chart { justify-content:flex-start; }
   .journal-day { min-width:70px; }
 }
+
+
+/* Cumulative realized P&L line chart */
+.journal-daily-chart { display:block; min-height:0; padding:0; overflow:hidden; }
+.journal-line-summary { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:14px 0 8px; }
+.journal-line-summary span { color:var(--muted); font-size:.68rem; letter-spacing:.07em; }
+.journal-line-summary strong { font-size:1.15rem; }
+.journal-line-scroll { width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; }
+.journal-line-svg { display:block; width:100%; min-width:620px; height:auto; overflow:visible; }
+.journal-line-svg line { stroke:var(--border); stroke-width:1; }
+.journal-line-svg text { fill:var(--muted); font-size:11px; font-family:inherit; }
+.journal-line-svg .journal-zero-line { stroke:var(--muted); stroke-dasharray:4 4; opacity:.7; }
+.journal-line-path { fill:none; stroke:#35d399; stroke-width:3.5; stroke-linecap:round; stroke-linejoin:round; }
+.journal-line-svg circle { fill:#35d399; stroke:var(--panel); stroke-width:2; }
+.journal-chart-note { color:var(--muted); font-size:.75rem; margin:8px 0 0; }
