@@ -14,10 +14,15 @@
 <body>
   <div class="app-shell">
     <aside class="sidebar">
-      <a class="brand" href="#" data-page="dashboard">
-        <span class="brand-mark">M</span>
-        <span><b>MEME INTEL</b><small>SOLANA TERMINAL</small></span>
-      </a>
+      <div class="brand-row">
+        <a class="brand" href="#" data-page="dashboard">
+          <span class="brand-mark">M</span>
+          <span><b>MEME INTEL</b><small>SOLANA TERMINAL</small></span>
+        </a>
+        <button class="live-paper-balance" id="live-paper-balance" data-page="paper" type="button" aria-label="Open Paper Trading">
+          <strong id="live-paper-equity">$10,000.00</strong>
+        </button>
+      </div>
       <div class="side-label">WORKSPACE</div>
       <nav class="nav">
         <button class="nav-item active" data-page="dashboard"><span>▦</span> Dashboard</button>
@@ -27,9 +32,6 @@
         <button class="nav-item" data-page="journal"><span>▤</span> Trading Journal</button>
         <button class="nav-item" data-page="settings"><span>⚙</span> Settings</button>
       </nav>
-      <button class="live-paper-balance" id="live-paper-balance" data-page="paper" type="button" aria-label="Open Paper Trading">
-        <strong id="live-paper-equity">$10,000.00</strong>
-      </button>
       <div class="sidebar-bottom">
         <div class="connection"><span class="pulse"></span><span id="connection-label">Connecting to market data</span></div>
         <small>V0.1.0 · SIMULATION ONLY</small>
