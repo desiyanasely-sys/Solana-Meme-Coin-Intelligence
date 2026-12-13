@@ -559,21 +559,48 @@ export default {
         if (url.pathname.startsWith("/api/watchlist/")) {
           const address = url.pathname.split("/").pop();
           if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) return json({ error: "Invalid Solana mint address" }, 400);
-          const pairs = await getJson(`https://api.dexscreener.com/token-pairs/v1/solana/${address}`);
-          const matching = (Array.isArray(pairs) ? pairs : []).filter(pair => pair.chainId === "solana" && (pair.baseToken?.address === address || pair.quoteToken?.address === address));
-          if (!matching.length) return json({ ok: false, unavailable: true, error: "No current market pair found for this token." }, 404);
+          const cache = caches.default;
+          const cacheKey = new Request(`${url.origin}/__cache/watchlist-v2/${address}`);
+          const cached = await cache.match(cacheKey);
+          if (cached) return new Response(cached.body, { status: cached.status, headers: { ...Object.fromEntries(cached.headers), "x-watchlist-cache": "HIT" } });
+          let pairs = [];
+          let dexError = null;
+          try {
+            const data = await getJson(`https://api.dexscreener.com/latest/dex/tokens/${address}`);
+            pairs = Array.isArray(data?.pairs) ? data.pairs : [];
+          } catch (error) { dexError = error.message; }
+          let matching = pairs.filter(pair => pair.chainId === "solana" && (pair.baseToken?.address === address || pair.quoteToken?.address === address));
+          if (!matching.length) {
+            try {
+              const alt = await getJson(`https://api.dexscreener.com/token-pairs/v1/solana/${address}`);
+              matching = (Array.isArray(alt) ? alt : []).filter(pair => pair.chainId === "solana" && (pair.baseToken?.address === address || pair.quoteToken?.address === address));
+            } catch (error) { dexError = dexError || error.message; }
+          }
+          if (!matching.length) return json({ ok: false, unavailable: true, error: dexError || "No currently indexed Solana trading pair found." }, 404);
           let best = null;
           for (const pair of matching) {
             const isBase = pair.baseToken.address === address;
+            const quotePriceUsd = Number(pair.priceUsd || 0);
             const nativePrice = Number(pair.priceNative || 0);
-            const priceUsd = isBase ? Number(pair.priceUsd || 0) : (nativePrice > 0 ? Number(pair.priceUsd || 0) / nativePrice : 0);
+            const priceUsd = isBase ? quotePriceUsd : (nativePrice > 0 ? quotePriceUsd / nativePrice : 0);
             const txns = isBase ? pair.txns : Object.fromEntries(Object.entries(pair.txns || {}).map(([key,value]) => [key,{ buys:Number(value?.sells||0), sells:Number(value?.buys||0) }]));
             const normalized = { ...pair, baseToken: isBase ? pair.baseToken : pair.quoteToken, priceUsd, txns };
             if (!best || Number(pair.liquidity?.usd||0) > Number(best.liquidity?.usd||0)) best = normalized;
           }
-          const token = { address, name: best.baseToken.name || "Unknown", symbol: best.baseToken.symbol || "—", pairAddress: best.pairAddress, dexId: best.dexId, url: best.url, priceUsd: Number(best.priceUsd||0), marketCap: Number(best.marketCap||best.fdv||0), fdv: Number(best.fdv||0), logo: best.info?.imageUrl || null, ...scorePair(best) };
+          if (!(Number(best.priceUsd) > 0)) return json({ ok: false, unavailable: true, error: "Pair found but USD price is unavailable." }, 404);
+          const token = {
+            address, name: best.baseToken.name || "Unknown", symbol: best.baseToken.symbol || "—",
+            pairAddress: best.pairAddress, dexId: best.dexId, url: best.url,
+            priceUsd: Number(best.priceUsd), marketCap: Number(best.marketCap||best.fdv||0),
+            fdv: Number(best.fdv||0), logo: best.info?.imageUrl || null,
+            ...scorePair(best)
+          };
           const enriched = await enrichWithHelius([token], env, {});
-          return json({ ok: true, token: enriched[0], updatedAt: new Date().toISOString() });
+          const response = new Response(JSON.stringify({ ok: true, token: enriched[0], updatedAt: new Date().toISOString() }), {
+            headers: { ...JSON_HEADERS, "cache-control": "public, max-age=20", "x-watchlist-cache": "MISS" }
+          });
+          await cache.put(cacheKey, response.clone());
+          return response;
         }
         if (url.pathname.startsWith("/api/token/")) {
           const address = url.pathname.split("/").pop();
