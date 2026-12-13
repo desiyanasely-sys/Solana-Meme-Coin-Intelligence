@@ -51,10 +51,7 @@ document.querySelectorAll("[data-goto]").forEach(el => el.addEventListener("clic
 async function refreshPositionMarks() {
   for (const pos of account.positions) {
     const listed = tokens.find(t => t.address === pos.mint);
-    if (listed?.priceUsd > 0) {
-      pos.lastPrice = listed.priceUsd;
-      continue;
-    }
+    if (listed?.priceUsd > 0) { pos.lastPrice = listed.priceUsd; continue; }
     try {
       const response = await fetch(`/api/token/${encodeURIComponent(pos.mint)}`);
       if (!response.ok) continue;
@@ -63,19 +60,29 @@ async function refreshPositionMarks() {
       if (best) pos.lastPrice = Number(best.priceUsd);
     } catch {}
   }
+  for (const pos of account.positions) {
+    pos.takeProfitPct = 100; pos.stopLossPct = 80;
+    if (typeof pos.tp1Hit !== 'boolean') pos.tp1Hit = false;
+  }
   saveAccount();
-  const triggered = [...account.positions].filter(pos => {
+  for (const pos of [...account.positions]) {
     const price = positionValue(pos);
-    return (pos.takeProfitPct > 0 && price >= pos.avgPrice * (1 + pos.takeProfitPct / 100)) ||
-      (pos.stopLossPct > 0 && price <= pos.avgPrice * (1 - pos.stopLossPct / 100));
-  });
-  for (const pos of triggered) {
-    const price = positionValue(pos);
-    const reason = pos.takeProfitPct > 0 && price >= pos.avgPrice * (1 + pos.takeProfitPct / 100) ? "take profit" : "stop loss";
-    closePosition(pos.mint, 100, reason);
+    if (!(pos.avgPrice > 0) || !(price > 0)) continue;
+    if (!pos.tp1Hit && price <= pos.avgPrice * 0.20) { closePosition(pos.mint, 100, 'stop loss -80%'); continue; }
+    if (!pos.tp1Hit && price >= pos.avgPrice * 2) {
+      closePosition(pos.mint, 50, 'TP1 +100% (50%)');
+      const remaining = account.positions.find(p => p.mint === pos.mint);
+      if (remaining) {
+        remaining.tp1Hit = true; remaining.stopLossPct = 0; remaining.breakEvenStop = remaining.avgPrice;
+        saveAccount(); renderPaper();
+        notify(`TP1 reached: ${remaining.symbol} · 50% closed · remaining protected at break-even`);
+      }
+      continue;
+    }
+    if (pos.tp1Hit && price >= pos.avgPrice * 4) { closePosition(pos.mint, 100, 'TP2 +300%'); continue; }
+    if (pos.tp1Hit && price <= Number(pos.breakEvenStop || pos.avgPrice)) closePosition(pos.mint, 100, 'break-even stop after TP1');
   }
 }
-
 async function loadTokens() {
   $("connection-label").textContent = "Loading live market data";
   $("scanner-tokens").innerHTML = '<tr><td colspan="8" class="empty">Loading scanner…</td></tr>';
@@ -356,7 +363,7 @@ function renderPaper() {
   $("paper-balance").textContent = money(account.cash);
   $("open-positions").innerHTML = account.positions.map(pos => {
     const price = positionValue(pos), pnl = positionPnl(pos), value = price * pos.quantity;
-    return `<div class="position-card"><div class="position-top"><b>${esc(pos.symbol)}</b><span class="${pnl >= 0 ? "positive" : "negative"}">${money(pnl)} (${pct(pos.avgPrice ? pnl / (pos.avgPrice * pos.quantity) * 100 : 0)})</span></div><small class="token-sub">${shortAddress(pos.mint)} · ${pos.entries.length} entries</small><div class="position-metrics"><span>Avg entry <b>${money(pos.avgPrice)}</b></span><span>Mark <b>${money(price)}</b></span><span>Value <b>${money(value)}</b></span></div><div class="position-metrics"><span>TP <b class="positive">${money(pos.avgPrice * (1 + (pos.takeProfitPct || 30) / 100))}</b></span><span>SL <b class="negative">${money(pos.avgPrice * (1 - (pos.stopLossPct || 15) / 100))}</b></span><span>Targets <b>${pos.takeProfitPct || 30}% / -${pos.stopLossPct || 15}%</b></span></div><div class="position-actions"><button data-sell="25" data-mint="${esc(pos.mint)}">Sell 25%</button><button data-sell="50" data-mint="${esc(pos.mint)}">Sell 50%</button><button class="sell-all" data-sell="100" data-mint="${esc(pos.mint)}">Sell 100%</button></div></div>`;
+    return `<div class="position-card"><div class="position-top"><b>${esc(pos.symbol)}</b><span class="${pnl >= 0 ? "positive" : "negative"}">${money(pnl)} (${pct(pos.avgPrice ? pnl / (pos.avgPrice * pos.quantity) * 100 : 0)})</span></div><small class="token-sub">${shortAddress(pos.mint)} · ${pos.entries.length} entries</small><div class="position-metrics"><span>Avg entry <b>${money(pos.avgPrice)}</b></span><span>Mark <b>${money(price)}</b></span><span>Value <b>${money(value)}</b></span></div><div class="position-metrics"><span>TP1 <b class="positive">${money(pos.avgPrice * 2)} · sell 50%</b></span><span>TP2 <b class="positive">${money(pos.avgPrice * 4)} · close rest</b></span><span>SL <b class="negative">${money(pos.tp1Hit ? (pos.breakEvenStop || pos.avgPrice) : pos.avgPrice * 0.2)}</b></span></div><div class="position-actions"><button data-sell="25" data-mint="${esc(pos.mint)}">Sell 25%</button><button data-sell="50" data-mint="${esc(pos.mint)}">Sell 50%</button><button class="sell-all" data-sell="100" data-mint="${esc(pos.mint)}">Sell 100%</button></div></div>`;
   }).join("") || '<div class="empty">No open positions yet. Select a token from the scanner or enter a mint address.</div>';
   document.querySelectorAll("[data-sell]").forEach(btn => btn.addEventListener("click", () => closePosition(btn.dataset.mint, Number(btn.dataset.sell))));
   renderDashboard();
@@ -365,7 +372,7 @@ function openPosition() {
   const mint = $("trade-mint").value.trim(), symbol = $("trade-symbol").value.trim().toUpperCase() || "TOKEN";
   const price = Number($("trade-price").value), amount = Number($("trade-amount").value);
   const feeRate = Number($("fee-setting").value) / 100, slipRate = Number($("slippage-setting").value) / 100;
-  const takeProfitPct = Number($("tp-setting").value), stopLossPct = Number($("sl-setting").value);
+  const takeProfitPct = 100, stopLossPct = 80;
   if (!(takeProfitPct > 0) || !(stopLossPct > 0) || stopLossPct >= 100) return notify("Enter valid take-profit and stop-loss percentages");
   if (mint.length < 32 || mint.length > 44) return notify("Enter a valid Solana mint address");
   if (!(price > 0) || !(amount > 0)) return notify("Enter a valid token price and buy amount");
@@ -374,7 +381,7 @@ function openPosition() {
   const quantity = amount / fillPrice;
   let pos = account.positions.find(p => p.mint === mint);
   if (!pos) { pos = { mint, symbol, quantity: 0, avgPrice: 0, entryFees: 0, entries: [], lastPrice: price, takeProfitPct, stopLossPct }; account.positions.push(pos); }
-  pos.takeProfitPct = takeProfitPct; pos.stopLossPct = stopLossPct;
+  pos.takeProfitPct = takeProfitPct; pos.stopLossPct = stopLossPct; pos.tp1Hit = false; pos.breakEvenStop = null;
   const previousCost = pos.avgPrice * pos.quantity;
   pos.quantity += quantity;
   pos.avgPrice = (previousCost + amount) / pos.quantity;
