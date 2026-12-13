@@ -513,6 +513,51 @@ export default {
               diagnostics.providers[name] = { ok: false, error: error.message };
             }
           }));
+          if (env.HELIUS_API_KEY) {
+            try {
+              const signatures = await heliusRpc(env, "getSignaturesForAddress", [
+                PUMP_FUN_PROGRAM_ID, { limit: 6, commitment: "confirmed" }
+              ]);
+              const sampleSignatures = (Array.isArray(signatures) ? signatures : []).filter(item => !item.err && item.signature).slice(0, 5);
+              diagnostics.helius.recentSignatures = sampleSignatures.length;
+              diagnostics.helius.transactionSamples = [];
+              for (const item of sampleSignatures) {
+                try {
+                  const tx = await heliusRpc(env, "getTransaction", [item.signature, {
+                    encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 1
+                  }]);
+                  const message = tx?.transaction?.message || {};
+                  const accountKeys = (message.accountKeys || []).map(key => typeof key === "string" ? key : (key?.pubkey?.toString?.() || key?.pubkey));
+                  const instructions = [...(message.instructions || []), ...((tx?.meta?.innerInstructions || []).flatMap(group => group.instructions || []))];
+                  const createInstructions = instructions.filter(instruction => {
+                    const programId = instruction?.programId?.toString?.() || instruction?.programId ||
+                      (Number.isInteger(instruction?.programIdIndex) ? accountKeys[instruction.programIdIndex] : null);
+                    const parsedType = String(instruction?.parsed?.type || "");
+                    const data = String(instruction?.data || "");
+                    return programId === PUMP_FUN_PROGRAM_ID && (/create/i.test(parsedType) || data.startsWith("52zoRTfx1nE") || data.startsWith("ctY7UoGVwdd"));
+                  });
+                  diagnostics.helius.transactionSamples.push({
+                    signature: item.signature,
+                    error: tx?.meta?.err || null,
+                    createInstructionCount: createInstructions.length,
+                    createInstructions: createInstructions.slice(0, 2).map(instruction => ({
+                      parsedType: instruction?.parsed?.type || null,
+                      programId: instruction?.programId || null,
+                      dataPrefix: String(instruction?.data || "").slice(0, 16),
+                      account0: Array.isArray(instruction?.accounts) ? (typeof instruction.accounts[0] === "string" ? instruction.accounts[0] : (instruction.accounts[0]?.pubkey?.toString?.() || instruction.accounts[0]?.pubkey || null)) : null,
+                      accountCount: instruction?.accounts?.length || 0
+                    })),
+                    postTokenMints: (tx?.meta?.postTokenBalances || []).map(balance => balance.mint).slice(0, 12),
+                    logSamples: (tx?.meta?.logMessages || []).filter(line => /Instruction: (Create|CreateV2|Migrate|MigrateToAmm)/i.test(line)).slice(0, 8)
+                  });
+                } catch (error) {
+                  diagnostics.helius.transactionSamples.push({ signature: item.signature, error: error.message });
+                }
+              }
+            } catch (error) {
+              diagnostics.helius.transactionProbeError = error.message;
+            }
+          }
           const retained = env.PUMP_STATE ? await env.PUMP_STATE.get("pump:v2:retained", "json").catch(() => []) : [];
           diagnostics.helius.retainedMintCount = Array.isArray(retained) ? retained.length : 0;
           diagnostics.helius.retainedMintSample = Array.isArray(retained) ? retained.slice(0, 5).map(item => ({
