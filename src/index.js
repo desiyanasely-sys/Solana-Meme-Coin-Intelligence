@@ -425,11 +425,65 @@ async function discoverTokens(env) {
   tokens.sort((a,b)=>b.scorePercent-a.scorePercent);
   return { tokens, sourceStatus: statuses };
 }
+async function sendTelegramMessage(env, text) {
+  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text, disable_web_page_preview: true })
+  });
+  const result = await response.json().catch(() => ({}));
+  return response.ok && result.ok ? { ok: true } : { ok: false, error: result.description || "Telegram API request failed." };
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/")) {
       try {
+        if (url.pathname === "/api/telegram/test" && request.method === "GET") {
+          if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) {
+            return json({ ok: false, error: "Telegram secrets are not configured." }, 503);
+          }
+          const cache = caches.default;
+          const key = new Request(`${url.origin}/__cache/telegram-test-rate-limit`);
+          if (await cache.match(key)) return json({ ok: false, error: "Test message was recently sent. Wait 60 seconds before trying again." }, 429);
+          const sent = await sendTelegramMessage(env, "✅ MEME INTEL — Telegram connection test\nBot connection is working. Auto BUY/SELL notifications are ready.");
+          if (!sent.ok) return json({ ok: false, error: sent.error }, 502);
+          await cache.put(key, new Response("sent", { headers: { "cache-control": "max-age=60" } }));
+          return json({ ok: true, message: "Telegram test message sent." });
+        }
+        if (url.pathname === "/api/telegram/trade" && request.method === "POST") {
+          if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) {
+            return json({ ok: false, error: "Telegram secrets are not configured." }, 503);
+          }
+          const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+          const body = await request.json();
+          const type = body?.type === "BUY" || body?.type === "SELL" ? body.type : null;
+          const mint = String(body?.mint || "");
+          const symbol = String(body?.symbol || "TOKEN").slice(0, 24);
+          const price = Number(body?.price);
+          const amount = Number(body?.amount);
+          const realized = Number(body?.realized || 0);
+          if (!type || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint) || !(price > 0) || !(amount >= 0)) {
+            return json({ ok: false, error: "Invalid trade notification payload." }, 400);
+          }
+          const rateKey = new Request(`${url.origin}/__cache/telegram-trade-rate/${ip}`);
+          if (await caches.default.match(rateKey)) return json({ ok: false, error: "Notification rate limit reached." }, 429);
+          const label = type === "BUY" ? "🟢 AUTO BUY" : "🔴 AUTO SELL";
+          const lines = [
+            label + " — MEME INTEL",
+            "Token: " + symbol,
+            "Price: $" + price.toPrecision(8),
+            "Value: $" + amount.toFixed(2),
+            type === "SELL" ? "Realized P&L: $" + realized.toFixed(2) : null,
+            "Contract: " + mint,
+            "Time: " + new Date().toLocaleString("en-US", { timeZone: "Asia/Jakarta" })
+          ].filter(Boolean);
+          const sent = await sendTelegramMessage(env, lines.join("\n"));
+          if (!sent.ok) return json({ ok: false, error: sent.error }, 502);
+          await caches.default.put(rateKey, new Response("sent", { headers: { "cache-control": "max-age=3" } }));
+          return json({ ok: true });
+        }
         if (url.pathname === "/api/health") {
           return json({ ok: true, app: "Solana Meme Coin Intelligence", version: "0.2.0", providers: ["DexScreener", "GeckoTerminal", "Helius DAS"] });
         }
