@@ -192,27 +192,21 @@ async function heliusRpc(env, method, params) {
 
 function collectPumpCreateMints(tx) {
   const found = new Set();
-  const addFromInstruction = instruction => {
-    if (!instruction) return;
-    const programId = instruction.programId?.toString?.() || instruction.programId;
-    const logsCreate = (tx.meta?.logMessages || []).some(line => /Instruction: Create(?:V2)?/i.test(line));
-    if (programId !== PUMP_FUN_PROGRAM_ID || !logsCreate) return;
+  const logs = tx.meta?.logMessages || [];
+  if (!logs.some(line => /Instruction: Create(?:V2)?/i.test(line))) return [];
+  const instructions = [...(tx.transaction?.message?.instructions || []), ...((tx.meta?.innerInstructions || []).flatMap(group => group.instructions || []))];
+  for (const instruction of instructions) {
+    const programId = instruction?.programId?.toString?.() || instruction?.programId;
+    if (programId !== PUMP_FUN_PROGRAM_ID) continue;
+    const info = instruction.parsed?.info || {};
     const accounts = Array.isArray(instruction.accounts) ? instruction.accounts : [];
-    const first = accounts[0]?.pubkey || accounts[0];
-    if (typeof first === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(first)) found.add(first);
-  };
-  const message = tx.transaction?.message;
-  for (const instruction of (message?.instructions || [])) addFromInstruction(instruction);
-  for (const group of (tx.meta?.innerInstructions || [])) {
-    for (const instruction of (group.instructions || [])) addFromInstruction(instruction);
-  }
-  const before = new Set((tx.meta?.preTokenBalances || []).map(balance => balance.mint));
-  for (const balance of (tx.meta?.postTokenBalances || [])) {
-    if (balance.mint && !before.has(balance.mint)) found.add(balance.mint);
+    const candidates = [info.mint, info.tokenMint, accounts[0]?.pubkey || accounts[0]];
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(candidate)) { found.add(candidate); break; }
+    }
   }
   return [...found];
 }
-
 async function discoverPumpMints(env, statuses) {
   if (!env.HELIUS_API_KEY) {
     statuses.heliusDiscovery = { ok: false, configured: false, error: "HELIUS_API_KEY missing" };
@@ -313,299 +307,41 @@ async function discoverPumpMints(env, statuses) {
     return [];
   }
 }
-async function fetchGeckoPoolsForMints(mints, statuses) {
-  const selected = mints.slice(0, 8);
-  const results = await Promise.all(selected.map(async mint => {
-    try {
-      const result = await fetchProviderJson(env, `gecko-pools-${mint}`, `https://api.geckoterminal.com/api/v2/networks/solana/tokens/${mint}/pools?page=1`, {
-        ttlSeconds: 180,
-        headers: { accept: "application/json;version=20230203", "user-agent": "MemeIntel/1.0" },
-        timeoutMs: 9000
-      });
-      const payload = result.data;
-      const pool = (payload.data || []).sort((a,b) => Number(b.attributes?.reserve_in_usd || 0) - Number(a.attributes?.reserve_in_usd || 0))[0];
-      if (!pool) return null;
-      const a = pool.attributes || {};
-      const tx = a.transactions || {};
-      const vol = a.volume_usd || {};
-      const changes = a.price_change_percentage || {};
-      const address = mint;
-      const name = String(a.name || "").split("/")[0].trim() || mint.slice(0,6);
-      const pair = {
-        baseToken: { address, name, symbol: name },
-        priceUsd: Number(a.base_token_price_usd || 0),
-        marketCap: Number(a.market_cap_usd || a.fdv_usd || 0),
-        fdv: Number(a.fdv_usd || 0),
-        liquidity: { usd: Number(a.reserve_in_usd || 0) },
-        volume: { m5: Number(vol.m5 || 0), h1: Number(vol.h1 || 0) },
-        txns: { m5: { buys: Number(tx.m5?.buys || 0), sells: Number(tx.m5?.sells || 0) } },
-        priceChange: { m5: Number(changes.m5 || 0), h1: Number(changes.h1 || 0) },
-        pairCreatedAt: a.pool_created_at ? Date.parse(a.pool_created_at) : null
-      };
-      return {
-        address, name, symbol: name, pairAddress: a.address || pool.id,
-        dexId: "geckoterminal", url: `https://www.geckoterminal.com/solana/pools/${a.address || pool.id}`,
-        discoverySource: "geckoterminal", discoverySources: ["geckoterminal"],
-        priceUsd: pair.priceUsd, marketCap: pair.marketCap, fdv: pair.fdv,
-        logo: null, ...scorePair(pair)
-      };
-    } catch (error) {
-      return { address: mint, _error: error.message };
-    }
-  }));
-  const tokens = results.filter(item => item && !item._error);
-  statuses.geckoMintPools = {
-    ok: tokens.length > 0,
-    requested: selected.length,
-    count: tokens.length,
-    errors: results.filter(item => item?._error).length
-  };
-  return tokens;
+async function fetchPumpCoin(env, mint) {
+  const result = await fetchProviderJson(env, 'pump-coin-' + mint, 'https://frontend-api-v3.pump.fun/coins-v2/' + mint, { ttlSeconds: 60, timeoutMs: 9000 });
+  return result.data;
 }
 
 async function discoverTokens(env) {
   const statuses = {};
-  const feeds = [
-    ["latestProfiles", "https://api.dexscreener.com/token-profiles/latest/v1"],
-    ["latestBoosts", "https://api.dexscreener.com/token-boosts/latest/v1"],
-    ["topBoosts", "https://api.dexscreener.com/token-boosts/top/v1"],
-    ["communityTakeovers", "https://api.dexscreener.com/community-takeovers/latest/v1"]
-  ];
-  const lists = await Promise.all(feeds.map(([name, url]) => readFeed(name, url, statuses, env)));
-  const candidates = new Map();
-  const discoverySourcesByMint = new Map();
-  const addDiscoverySource = (mint, source) => {
-    if (!mint) return;
-    const sources = discoverySourcesByMint.get(mint) || [];
-    if (!sources.includes(source)) sources.push(source);
-    discoverySourcesByMint.set(mint, sources);
-  };
   const heliusMints = await discoverPumpMints(env, statuses);
-  for (const mint of heliusMints) {
-    candidates.set(mint.tokenAddress, mint);
-    addDiscoverySource(mint.tokenAddress, "pump.fun");
-  }
-  for (const list of lists) for (const item of list) {
-    if (item.chainId === "solana" && item.tokenAddress) {
-      candidates.set(item.tokenAddress, item);
-      addDiscoverySource(item.tokenAddress, "dexscreener");
-    }
-  }
-
-  // Fallback discovery via public pair search if the profile/boost feeds return no Solana mints.
-  if (!candidates.size) {
-    const fallback = await Promise.all([
-      readFeed("searchSOL", "https://api.dexscreener.com/latest/dex/search?q=SOL", statuses, env),
-      readFeed("searchPUMP", "https://api.dexscreener.com/latest/dex/search?q=PUMP", statuses, env)
-    ]);
-    for (const list of fallback) for (const pair of list) {
-      if (pair.chainId !== "solana") continue;
-      if (pair.baseToken?.address) { candidates.set(pair.baseToken.address, { tokenAddress: pair.baseToken.address, chainId: "solana" }); addDiscoverySource(pair.baseToken.address, "dexscreener"); }
-      if (pair.quoteToken?.address) { candidates.set(pair.quoteToken.address, { tokenAddress: pair.quoteToken.address, chainId: "solana" }); addDiscoverySource(pair.quoteToken.address, "dexscreener"); }
-    }
-  }
-
-  // Add latest profile/boost candidates without replacing Helius-discovered Pump mints.
-  const addresses = [...candidates.keys()].slice(0, 30);
-  let pairs = [];
-  if (addresses.length) {
+  const selected = heliusMints.slice(0, 30);
+  const results = await Promise.all(selected.map(async item => {
     try {
-      const result = await fetchProviderJson(env, `token-pairs-${addresses.slice().sort().join("-")}`, `https://api.dexscreener.com/tokens/v1/solana/${addresses.join(",")}`, { ttlSeconds: 180 });
-      pairs = Array.isArray(result.data) ? result.data : [];
-      statuses.tokenPairs = { ok: true, count: pairs.length, cache: result.cache, ...(result.staleError ? { warning: result.staleError } : {}) };
+      const coin = await fetchPumpCoin(env, item.tokenAddress);
+      const createdAt = Number(coin.created_timestamp || 0);
+      const createdMs = createdAt ? (createdAt < 1e12 ? createdAt * 1000 : createdAt) : null;
+      const marketCap = Number(coin.usd_market_cap || coin.usdMarketCap || 0);
+      const priceUsd = Number(coin.usd_price || coin.price_usd || coin.priceUsd || 0);
+      return {
+        address: item.tokenAddress, name: coin.name || 'New Pump.fun token', symbol: coin.symbol || 'PENDING',
+        pairAddress: coin.pump_swap_pool || null, dexId: 'pump.fun', url: 'https://pump.fun/coin/' + item.tokenAddress,
+        priceUsd, marketCap, fdv: marketCap, logo: coin.image_uri || null,
+        score: 0, scoreMax: 0, scorePercent: 0, candidate: false, marketAvailable: priceUsd > 0,
+        complete: Boolean(coin.complete), bondingCurve: coin.bonding_curve || null, pumpSwapPool: coin.pump_swap_pool || null,
+        creator: coin.creator || null, createdAt: createdMs ? new Date(createdMs).toISOString() : null,
+        discoveredBy: 'helius-pump-program', discoverySource: 'pump.fun', discoverySources: ['pump.fun'],
+        metrics: { buyPressure: 0, netBuyPressure: 0, buys5m: 0, sells5m: 0, volume5m: 0, volumeAcceleration: 0, liquidityUsd: 0, change5m: 0, change1h: 0, ageMinutes: createdMs ? Math.max(0, Math.round((Date.now()-createdMs)/60000)) : null, uniqueBuyers: null, smartMoneyWallets: null, holderGrowth: null },
+        missingMetrics: ['Pump.fun 5-minute trade-flow metrics are not supplied by this coin endpoint'],
+        dataCoverage: 'Mint detected from Pump.fun program transactions via Helius; metadata retrieved from Pump.fun.'
+      };
     } catch (error) {
-      statuses.tokenPairs = { ok: false, error: error.message };
+      return { address: item.tokenAddress, name: 'New Pump.fun token', symbol: 'PENDING', pairAddress: null, dexId: 'pump.fun', url: 'https://pump.fun/coin/' + item.tokenAddress, priceUsd: 0, marketCap: 0, fdv: 0, logo: null, score: 0, scoreMax: 0, scorePercent: 0, candidate: false, marketAvailable: false, complete: false, discoveredBy: 'helius-pump-program', discoverySource: 'pump.fun', discoverySources: ['pump.fun'], metrics: { buyPressure: 0, netBuyPressure: 0, buys5m: 0, sells5m: 0, volume5m: 0, volumeAcceleration: 0, liquidityUsd: 0, change5m: 0, change1h: 0, ageMinutes: null, uniqueBuyers: null, smartMoneyWallets: null, holderGrowth: null }, missingMetrics: ['Pump.fun coin metadata temporarily unavailable'], dataCoverage: error.message };
     }
-  } else statuses.tokenPairs = { ok: false, error: "No Solana mint addresses returned by discovery feeds." };
-
-  const best = new Map();
-  for (const pair of pairs) {
-    if (pair.chainId !== "solana" || !pair.baseToken?.address || !pair.quoteToken?.address) continue;
-    const base = pair.baseToken.address, quote = pair.quoteToken.address;
-    const address = candidates.has(base) ? base : candidates.has(quote) ? quote : null;
-    if (!address) continue;
-    const isBase = address === base;
-    const token = isBase ? pair.baseToken : pair.quoteToken;
-    const nativePrice = Number(pair.priceNative || 0);
-    const priceUsd = isBase ? Number(pair.priceUsd || 0) : (nativePrice > 0 ? Number(pair.priceUsd || 0) / nativePrice : 0);
-    const txns = isBase ? pair.txns : Object.fromEntries(Object.entries(pair.txns || {}).map(([k,v]) => [k,{buys:Number(v?.sells||0),sells:Number(v?.buys||0)}]));
-    const normalized = { ...pair, baseToken: token, priceUsd, txns };
-    const previous = best.get(address);
-    if (!previous || Number(pair.liquidity?.usd||0) > Number(previous.liquidity?.usd||0)) best.set(address, normalized);
-  }
-
-  let tokens = [...best.entries()].map(([address,pair]) => ({
-    address, name: pair.baseToken.name || "Unknown", symbol: pair.baseToken.symbol || "—",
-    pairAddress: pair.pairAddress, dexId: pair.dexId, url: pair.url,
-    discoverySources: discoverySourcesByMint.get(address) || ["dexscreener"],
-    discoverySource: (discoverySourcesByMint.get(address) || ["dexscreener"]).includes("pump.fun") ? "pump.fun" : "dexscreener",
-    priceUsd: Number(pair.priceUsd||0), marketCap: Number(pair.marketCap||pair.fdv||0),
-    fdv: Number(pair.fdv||0), logo: pair.info?.imageUrl || null, ...scorePair(pair)
   }));
-
-  // Independently recheck newly discovered Pump.fun mints against GeckoTerminal,
-  // even when unrelated DexScreener/Gecko pools already populate the main scanner.
-  // This is the promotion path from PENDING to a market-backed token.
-  if (heliusMints.length) {
-    const pumpMarketTokens = await fetchGeckoPoolsForMints(heliusMints.map(item => item.tokenAddress), statuses);
-    const byAddress = new Map(tokens.map(token => [token.address, token]));
-    for (const marketToken of pumpMarketTokens) {
-      const existing = byAddress.get(marketToken.address);
-      if (existing) {
-        existing.discoverySources = [...new Set([...(existing.discoverySources || [existing.discoverySource].filter(Boolean)), "pump.fun", "geckoterminal"])];
-        existing.discoverySource = "pump.fun";
-      } else {
-        marketToken.discoverySource = "pump.fun";
-        marketToken.discoverySources = ["pump.fun", "geckoterminal"];
-        tokens.push(marketToken);
-        byAddress.set(marketToken.address, marketToken);
-      }
-    }
-  }
-
-  // Independent GeckoTerminal discovery feed; do not hide it when DexScreener has results.
-  {
-    try {
-      const geckoResult = await fetchProviderJson(env, "gecko-solana-new-pools", "https://api.geckoterminal.com/api/v2/networks/solana/new_pools?page=1&include=base_token,quote_token,dex", {
-        ttlSeconds: 300,
-        headers: { accept: "application/json;version=20230203", "user-agent": "MemeIntel/1.0" },
-        timeoutMs: 10000
-      });
-      const payload = geckoResult.data;
-      const included = new Map((payload.included || []).map(item => [`${item.type}:${item.id}`, item.attributes || {}]));
-      const gtTokens = [];
-      for (const pool of (payload.data || [])) {
-        const a = pool.attributes || {};
-        const rel = pool.relationships || {};
-        const baseId = rel.base_token?.data?.id;
-        const quoteId = rel.quote_token?.data?.id;
-        const base = included.get(`token:${baseId}`) || {};
-        const quote = included.get(`token:${quoteId}`) || {};
-        const address = base.address || (baseId ? baseId.replace(/^solana_/, "") : "");
-        // Some GeckoTerminal responses omit included token attributes even when
-        // the relationship ID is present. Recover a display symbol from pool name.
-        const poolBaseName = String(a.name || "").split("/")[0].trim();
-        const symbol = base.symbol || poolBaseName || "";
-        const tokenName = base.name || symbol;
-        if (!address || !symbol) continue;
-        const tx = a.transactions || {};
-        const vol = a.volume_usd || {};
-        const changes = a.price_change_percentage || {};
-        const pair = {
-          baseToken: { address, name: tokenName, symbol },
-          quoteToken: { address: quote.address || "", name: quote.name || "", symbol: quote.symbol || "" },
-          pairAddress: a.address || pool.id,
-          dexId: rel.dex?.data?.id || "geckoterminal",
-          url: `https://www.geckoterminal.com/solana/pools/${a.address || pool.id}`,
-          priceUsd: Number(a.base_token_price_usd || 0),
-          marketCap: Number(a.market_cap_usd || a.fdv_usd || 0),
-          fdv: Number(a.fdv_usd || 0),
-          liquidity: { usd: Number(a.reserve_in_usd || 0) },
-          volume: { m5: Number(vol.m5 || 0), h1: Number(vol.h1 || 0) },
-          txns: { m5: { buys: Number(tx.m5?.buys || 0), sells: Number(tx.m5?.sells || 0) } },
-          priceChange: { m5: Number(changes.m5 || 0), h1: Number(changes.h1 || 0) },
-          pairCreatedAt: a.pool_created_at ? Date.parse(a.pool_created_at) : null
-        };
-        gtTokens.push({
-          address, name: pair.baseToken.name, symbol: pair.baseToken.symbol,
-          pairAddress: pair.pairAddress, dexId: pair.dexId, url: pair.url,
-          discoverySource: "geckoterminal", discoverySources: ["geckoterminal"],
-          priceUsd: pair.priceUsd, marketCap: pair.marketCap, fdv: pair.fdv,
-          logo: base.image_url || null, ...scorePair(pair)
-        });
-      }
-      statuses.geckoTerminal = { ok: true, count: gtTokens.length, cache: geckoResult.cache, ...(geckoResult.staleError ? { warning: geckoResult.staleError } : {}) };
-      const byAddress = new Map(tokens.map(token => [token.address, token]));
-      for (const geckoToken of gtTokens) {
-        const existing = byAddress.get(geckoToken.address);
-        if (existing) {
-          existing.discoverySources = [...new Set([...(existing.discoverySources || [existing.discoverySource].filter(Boolean)), "geckoterminal"])];
-        } else {
-          tokens.push(geckoToken);
-          byAddress.set(geckoToken.address, geckoToken);
-        }
-      }
-    } catch (error) {
-      statuses.geckoTerminal = { ok: false, error: error.message };
-    }
-  }
-
-  // Final discovery fallback: Jupiter Token API recent listings.
-  // One request per cached scan; keyless usage is deliberately rate-limited.
-  if (!tokens.length) {
-    try {
-      const response = await fetch("https://api.jup.ag/tokens/v2/recent", {
-        headers: { accept: "application/json" },
-        signal: AbortSignal.timeout(10000)
-      });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const recent = await response.json();
-      const rows = Array.isArray(recent) ? recent : (Array.isArray(recent.data) ? recent.data : []);
-      const mapped = rows.slice(0, 30).filter(item => item?.id).map(item => {
-        const stats = item.stats5m || item.stats?.["5m"] || item.stats?.m5 || {};
-        const buys = Number(stats.numBuys ?? stats.buys ?? 0);
-        const sells = Number(stats.numSells ?? stats.sells ?? 0);
-        const volume = Number(stats.volume ?? stats.volumeUsd ?? stats.volume_usd ?? 0);
-        const priceChange = Number(stats.priceChange ?? stats.price_change ?? 0);
-        const pair = {
-          baseToken: { address: item.id, name: item.name || "Unknown", symbol: item.symbol || "—" },
-          priceUsd: Number(item.usdPrice || 0),
-          marketCap: Number(item.mcap || item.fdv || 0),
-          fdv: Number(item.fdv || 0),
-          liquidity: { usd: Number(item.liquidity || 0) },
-          volume: { m5: volume, h1: Number(item.stats1h?.volume ?? item.stats?.["1h"]?.volume ?? volume * 12) },
-          txns: { m5: { buys, sells } },
-          priceChange: { m5: priceChange, h1: Number(item.stats1h?.priceChange ?? item.stats?.["1h"]?.priceChange ?? 0) },
-          pairCreatedAt: item.createdAt ? Date.parse(item.createdAt) : null
-        };
-        return {
-          address: item.id, name: pair.baseToken.name, symbol: pair.baseToken.symbol,
-          pairAddress: null, dexId: "jupiter", url: `https://jup.ag/tokens/${item.id}`,
-          priceUsd: pair.priceUsd, marketCap: pair.marketCap, fdv: pair.fdv,
-          logo: item.icon || null, ...scorePair(pair),
-          jupiter: { isVerified: Boolean(item.isVerified), organicScore: item.organicScore ?? null, holderCount: item.holderCount ?? null, audit: item.audit || null }
-        };
-      });
-      tokens = mapped.filter(item => item.priceUsd > 0 || item.marketCap > 0 || item.metrics.liquidityUsd > 0);
-      statuses.jupiterRecent = { ok: true, count: tokens.length, note: "Recent token discovery and market metadata from Jupiter; 5m stats are used when supplied by the API." };
-    } catch (error) {
-      statuses.jupiterRecent = { ok: false, error: error.message };
-    }
-  }
-
-  // Keep newly created Pump.fun mints visible even before a DEX pair exists.
-  // The browser watchlist refresh will promote them once live market data appears.
-  const marketMintSet = new Set(tokens.map(token => token.address));
-  const pendingPumpMints = heliusMints
-    .filter(item => !marketMintSet.has(item.tokenAddress))
-    .map(item => ({
-      address: item.tokenAddress,
-      name: "New Pump.fun token",
-      symbol: "PENDING",
-      pairAddress: null,
-      dexId: "pump.fun",
-      url: `https://pump.fun/coin/${item.tokenAddress}`,
-      priceUsd: 0,
-      marketCap: 0,
-      fdv: 0,
-      logo: null,
-      score: 0,
-      scoreMax: 0,
-      scorePercent: 0,
-      candidate: false,
-      marketAvailable: false,
-      discoveredBy: "helius-pump-program",
-      discoverySource: "pump.fun",
-      discoverySources: ["pump.fun"],
-      discoveredAt: new Date().toISOString(),
-      metrics: { buyPressure: 0, netBuyPressure: 0, buys5m: 0, sells5m: 0, volume5m: 0, volumeAcceleration: 0, liquidityUsd: 0, change5m: 0, change1h: 0, ageMinutes: 0, uniqueBuyers: null, smartMoneyWallets: null, holderGrowth: null },
-      missingMetrics: ["DEX pair not available yet"],
-      dataCoverage: "Pump.fun mint detected on-chain; waiting for a tradable market pair."
-    }));
-  tokens.push(...pendingPumpMints);
-
-  tokens = await enrichWithHelius(tokens, env, statuses);
-  tokens.sort((a,b)=>b.scorePercent-a.scorePercent);
+  statuses.pumpFun = { ok: results.length > 0, requested: selected.length, count: results.length, metadataAvailable: results.filter(item => item.name !== 'New Pump.fun token').length };
+  const tokens = await enrichWithHelius(results, env, statuses);
+  tokens.sort((a,b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
   return { tokens, sourceStatus: statuses };
 }
 async function sendTelegramMessage(env, text) {
@@ -668,7 +404,7 @@ export default {
           return json({ ok: true });
         }
         if (url.pathname === "/api/health") {
-          return json({ ok: true, app: "Solana Meme Coin Intelligence", version: "0.2.0", providers: ["DexScreener", "GeckoTerminal", "Helius DAS"] });
+          return json({ ok: true, app: "Solana Meme Coin Intelligence", version: "0.3.0", providers: ["Pump.fun", "Helius"] });
         }
         if (url.pathname === "/api/diagnostics") {
           const diagnostics = {
@@ -714,14 +450,7 @@ export default {
               const transaction = { inspectedCount: inspected.length, createMatch: createMatch || null, samples: inspected.slice(0, 4) };
               return { signatures: signatures.length, pendingSignatures: Array.isArray(pending) ? pending.length : 0, transaction };
             }],
-            ["dexScreener", async () => {
-              const result = await fetchProviderJson(env, "feed-latestProfiles", "https://api.dexscreener.com/token-profiles/latest/v1", { ttlSeconds: 300 });
-              return { items: Array.isArray(result.data) ? result.data.length : 0, cache: result.cache, ...(result.staleError ? { warning: result.staleError } : {}) };
-            }],
-            ["geckoTerminal", async () => {
-              const result = await fetchProviderJson(env, "gecko-solana-new-pools", "https://api.geckoterminal.com/api/v2/networks/solana/new_pools?page=1&include=base_token,quote_token,dex", { ttlSeconds: 300, headers: { accept: "application/json;version=20230203", "user-agent": "MemeIntel/1.0" } });
-              return { pools: Array.isArray(result.data?.data) ? result.data.data.length : 0, cache: result.cache, ...(result.staleError ? { warning: result.staleError } : {}) };
-            }]
+
           ];
           await Promise.all(checks.map(async ([name, check]) => {
             try { diagnostics.providers[name] = { ok: true, ...(await check()) }; }
@@ -743,14 +472,14 @@ export default {
           }
 
           const result = await discoverTokens(env);
-          const allFailed = Object.values(result.sourceStatus).every(s => !s.ok);
+          const allFailed = !result.sourceStatus.heliusDiscovery?.ok;
           const payload = {
             ok: !allFailed,
             tokens: result.tokens,
             sourceStatus: result.sourceStatus,
             updatedAt: new Date().toISOString(),
-            source: "DexScreener + GeckoTerminal + Helius DAS enrichment",
-            note: "Discovery combines recent Pump.fun program transactions via Helius with DexScreener and GeckoTerminal market data. This is not a guaranteed complete mint stream. Unique buyers, smart money and holder growth are not yet verified."
+            source: "Pump.fun + Helius",
+            note: "Pump.fun-only discovery via Helius on-chain program transactions and Pump.fun coin metadata. Market-flow and wallet-intelligence metrics are not yet available."
           };
           const response = new Response(JSON.stringify(payload), {
             status: allFailed ? 502 : 200,
@@ -761,77 +490,16 @@ export default {
             }
           });
           // Cache successful token results only. Never cache an all-provider failure.
-          if (!allFailed && result.tokens.length) {
+          if (!allFailed) {
             await cache.put(cacheKey, response.clone());
           }
           return response;
         }
-        if (url.pathname.startsWith("/api/watchlist/")) {
+        if (url.pathname.startsWith("/api/watchlist/") || url.pathname.startsWith("/api/token/")) {
           const address = url.pathname.split("/").pop();
           if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) return json({ error: "Invalid Solana mint address" }, 400);
-          const cache = caches.default;
-          const cacheKey = new Request(`${url.origin}/__cache/watchlist-v2/${address}`);
-          const cached = await cache.match(cacheKey);
-          if (cached) return new Response(cached.body, { status: cached.status, headers: { ...Object.fromEntries(cached.headers), "x-watchlist-cache": "HIT" } });
-          let pairs = [];
-          let dexError = null;
-          try {
-            const data = await getJson(`https://api.dexscreener.com/latest/dex/tokens/${address}`);
-            pairs = Array.isArray(data?.pairs) ? data.pairs : [];
-          } catch (error) { dexError = error.message; }
-          let matching = pairs.filter(pair => pair.chainId === "solana" && (pair.baseToken?.address === address || pair.quoteToken?.address === address));
-          if (!matching.length) {
-            try {
-              const alt = await getJson(`https://api.dexscreener.com/token-pairs/v1/solana/${address}`);
-              matching = (Array.isArray(alt) ? alt : []).filter(pair => pair.chainId === "solana" && (pair.baseToken?.address === address || pair.quoteToken?.address === address));
-            } catch (error) { dexError = dexError || error.message; }
-          }
-          if (!matching.length) return json({ ok: false, unavailable: true, error: dexError || "No currently indexed Solana trading pair found." }, 404);
-          let best = null;
-          for (const pair of matching) {
-            const isBase = pair.baseToken.address === address;
-            const quotePriceUsd = Number(pair.priceUsd || 0);
-            const nativePrice = Number(pair.priceNative || 0);
-            const priceUsd = isBase ? quotePriceUsd : (nativePrice > 0 ? quotePriceUsd / nativePrice : 0);
-            const txns = isBase ? pair.txns : Object.fromEntries(Object.entries(pair.txns || {}).map(([key,value]) => [key,{ buys:Number(value?.sells||0), sells:Number(value?.buys||0) }]));
-            const normalized = { ...pair, baseToken: isBase ? pair.baseToken : pair.quoteToken, priceUsd, txns };
-            if (!best || Number(pair.liquidity?.usd||0) > Number(best.liquidity?.usd||0)) best = normalized;
-          }
-          if (!(Number(best.priceUsd) > 0)) return json({ ok: false, unavailable: true, error: "Pair found but USD price is unavailable." }, 404);
-          const token = {
-            address, name: best.baseToken.name || "Unknown", symbol: best.baseToken.symbol || "—",
-            pairAddress: best.pairAddress, dexId: best.dexId, url: best.url,
-            priceUsd: Number(best.priceUsd), marketCap: Number(best.marketCap||best.fdv||0),
-            fdv: Number(best.fdv||0), logo: best.info?.imageUrl || null,
-            ...scorePair(best)
-          };
-          const enriched = await enrichWithHelius([token], env, {});
-          const response = new Response(JSON.stringify({ ok: true, token: enriched[0], updatedAt: new Date().toISOString() }), {
-            headers: { ...JSON_HEADERS, "cache-control": "public, max-age=20", "x-watchlist-cache": "MISS" }
-          });
-          await cache.put(cacheKey, response.clone());
-          return response;
-        }
-        if (url.pathname.startsWith("/api/token/")) {
-          const address = url.pathname.split("/").pop();
-          if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) return json({ error: "Invalid Solana mint address" }, 400);
-
-          // Cache successful per-mint pair lookups to reduce DexScreener requests.
-          const cache = caches.default;
-          const cacheKey = new Request(`${url.origin}/__cache/project-pairs-v1/${address}`);
-          const cached = await cache.match(cacheKey);
-          if (cached) {
-            const headers = new Headers(cached.headers);
-            headers.set("x-project-cache", "HIT");
-            return new Response(cached.body, { status: cached.status, headers });
-          }
-
-          const pairs = await getJson(`https://api.dexscreener.com/token-pairs/v1/solana/${address}`);
-          const response = new Response(JSON.stringify({ ok: true, pairs }), {
-            headers: { ...JSON_HEADERS, "cache-control": "public, max-age=120", "x-project-cache": "MISS" }
-          });
-          await cache.put(cacheKey, response.clone());
-          return response;
+          const coin = await fetchPumpCoin(env, address);
+          return json({ ok: true, token: { address, name: coin.name || "Unknown", symbol: coin.symbol || "—", logo: coin.image_uri || null, priceUsd: Number(coin.usd_price || coin.price_usd || coin.priceUsd || 0), marketCap: Number(coin.usd_market_cap || coin.usdMarketCap || 0), complete: Boolean(coin.complete), bondingCurve: coin.bonding_curve || null, pumpSwapPool: coin.pump_swap_pool || null, creator: coin.creator || null, createdAt: coin.created_timestamp || null, discoverySource: "pump.fun", discoverySources: ["pump.fun"], marketAvailable: Boolean(coin.usd_price || coin.price_usd || coin.priceUsd), metrics: { buyPressure: 0, netBuyPressure: 0, buys5m: 0, sells5m: 0, volume5m: 0, volumeAcceleration: 0, liquidityUsd: 0, change5m: 0, change1h: 0, ageMinutes: null } }, coin, updatedAt: new Date().toISOString() });
         }
         return json({ error: "API route not found" }, 404);
       } catch (error) {
