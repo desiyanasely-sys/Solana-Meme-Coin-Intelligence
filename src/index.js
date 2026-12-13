@@ -345,10 +345,23 @@ async function discoverTokens(env) {
   ];
   const lists = await Promise.all(feeds.map(([name, url]) => readFeed(name, url, statuses)));
   const candidates = new Map();
+  const discoverySourcesByMint = new Map();
+  const addDiscoverySource = (mint, source) => {
+    if (!mint) return;
+    const sources = discoverySourcesByMint.get(mint) || [];
+    if (!sources.includes(source)) sources.push(source);
+    discoverySourcesByMint.set(mint, sources);
+  };
   const heliusMints = await discoverPumpMints(env, statuses);
-  for (const mint of heliusMints) candidates.set(mint.tokenAddress, mint);
+  for (const mint of heliusMints) {
+    candidates.set(mint.tokenAddress, mint);
+    addDiscoverySource(mint.tokenAddress, "pump.fun");
+  }
   for (const list of lists) for (const item of list) {
-    if (item.chainId === "solana" && item.tokenAddress) candidates.set(item.tokenAddress, item);
+    if (item.chainId === "solana" && item.tokenAddress) {
+      candidates.set(item.tokenAddress, item);
+      addDiscoverySource(item.tokenAddress, "dexscreener");
+    }
   }
 
   // Fallback discovery via public pair search if the profile/boost feeds return no Solana mints.
@@ -359,8 +372,8 @@ async function discoverTokens(env) {
     ]);
     for (const list of fallback) for (const pair of list) {
       if (pair.chainId !== "solana") continue;
-      if (pair.baseToken?.address) candidates.set(pair.baseToken.address, { tokenAddress: pair.baseToken.address, chainId: "solana" });
-      if (pair.quoteToken?.address) candidates.set(pair.quoteToken.address, { tokenAddress: pair.quoteToken.address, chainId: "solana" });
+      if (pair.baseToken?.address) { candidates.set(pair.baseToken.address, { tokenAddress: pair.baseToken.address, chainId: "solana" }); addDiscoverySource(pair.baseToken.address, "dexscreener"); }
+      if (pair.quoteToken?.address) { candidates.set(pair.quoteToken.address, { tokenAddress: pair.quoteToken.address, chainId: "solana" }); addDiscoverySource(pair.quoteToken.address, "dexscreener"); }
     }
   }
 
@@ -398,6 +411,8 @@ async function discoverTokens(env) {
   let tokens = [...best.entries()].map(([address,pair]) => ({
     address, name: pair.baseToken.name || "Unknown", symbol: pair.baseToken.symbol || "—",
     pairAddress: pair.pairAddress, dexId: pair.dexId, url: pair.url,
+    discoverySources: discoverySourcesByMint.get(address) || ["dexscreener"],
+    discoverySource: (discoverySourcesByMint.get(address) || ["dexscreener"]).includes("pump.fun") ? "pump.fun" : "dexscreener",
     priceUsd: Number(pair.priceUsd||0), marketCap: Number(pair.marketCap||pair.fdv||0),
     fdv: Number(pair.fdv||0), logo: pair.info?.imageUrl || null, ...scorePair(pair)
   }));
@@ -407,9 +422,8 @@ async function discoverTokens(env) {
     tokens = await fetchGeckoPoolsForMints(heliusMints.map(item => item.tokenAddress), statuses);
   }
 
-  // Secondary discovery provider: GeckoTerminal Solana new pools.
-  // This is used only when DexScreener yields no usable token pairs.
-  if (!tokens.length) {
+  // Independent GeckoTerminal discovery feed; do not hide it when DexScreener has results.
+  {
     try {
       const response = await fetch("https://api.geckoterminal.com/api/v2/networks/solana/new_pools?page=1&include=base_token,quote_token,dex", {
         headers: { accept: "application/json;version=20230203", "user-agent": "MemeIntel/1.0" },
@@ -454,12 +468,22 @@ async function discoverTokens(env) {
         gtTokens.push({
           address, name: pair.baseToken.name, symbol: pair.baseToken.symbol,
           pairAddress: pair.pairAddress, dexId: pair.dexId, url: pair.url,
+          discoverySource: "geckoterminal", discoverySources: ["geckoterminal"],
           priceUsd: pair.priceUsd, marketCap: pair.marketCap, fdv: pair.fdv,
           logo: base.image_url || null, ...scorePair(pair)
         });
       }
       statuses.geckoTerminal = { ok: true, count: gtTokens.length };
-      tokens = gtTokens;
+      const byAddress = new Map(tokens.map(token => [token.address, token]));
+      for (const geckoToken of gtTokens) {
+        const existing = byAddress.get(geckoToken.address);
+        if (existing) {
+          existing.discoverySources = [...new Set([...(existing.discoverySources || [existing.discoverySource].filter(Boolean)), "geckoterminal"])];
+        } else {
+          tokens.push(geckoToken);
+          byAddress.set(geckoToken.address, geckoToken);
+        }
+      }
     } catch (error) {
       statuses.geckoTerminal = { ok: false, error: error.message };
     }
@@ -530,6 +554,8 @@ async function discoverTokens(env) {
       candidate: false,
       marketAvailable: false,
       discoveredBy: "helius-pump-program",
+      discoverySource: "pump.fun",
+      discoverySources: ["pump.fun"],
       discoveredAt: new Date().toISOString(),
       metrics: { buyPressure: 0, netBuyPressure: 0, buys5m: 0, sells5m: 0, volume5m: 0, volumeAcceleration: 0, liquidityUsd: 0, change5m: 0, change1h: 0, ageMinutes: 0, uniqueBuyers: null, smartMoneyWallets: null, holderGrowth: null },
       missingMetrics: ["DEX pair not available yet"],
