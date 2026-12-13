@@ -103,15 +103,20 @@
       </section>
 
       <section class="page" id="page-scanner">
-        <div class="toolbar"><div><h2>Early Scanner</h2><p>Latest DexScreener profile/boost listings ranked by observable market activity. This is not yet a complete Pump.fun new-mint feed.</p></div><button class="secondary-btn" id="scanner-refresh">↻ Refresh scan</button></div>
+        <div class="toolbar"><div><h2>Early Scanner</h2><p>Token discoveries are separated by their original discovery source. A token can appear in more than one source tab.</p></div><button class="secondary-btn" id="scanner-refresh">↻ Refresh scan</button></div>
+        <div class="scanner-source-tabs" role="tablist" aria-label="Token discovery source">
+          <button class="scanner-source-tab active" type="button" data-source="pump.fun" role="tab" aria-selected="true">Pump.fun <b id="source-count-pump">0</b></button>
+          <button class="scanner-source-tab" type="button" data-source="dexscreener" role="tab" aria-selected="false">DexScreener <b id="source-count-dex">0</b></button>
+          <button class="scanner-source-tab" type="button" data-source="geckoterminal" role="tab" aria-selected="false">GeckoTerminal <b id="source-count-gecko">0</b></button>
+        </div>
         <div class="filter-row"><input id="token-search" type="search" placeholder="Search token name, symbol or mint address…"><select id="score-filter"><option value="0">All scores</option><option value="50">50% and above</option><option value="70">70% and above</option></select><select id="liquidity-filter"><option value="0">Any liquidity</option><option value="10000">$10K+ liquidity</option><option value="25000">$25K+ liquidity</option><option value="50000">$50K+ liquidity</option></select></div>
-        <div class="table-wrap"><table><thead><tr><th>TOKEN</th><th>PRICE</th><th>5M BUY / SELL</th><th>5M VOL</th><th>LIQUIDITY</th><th>AGE</th><th>SCORE</th><th>ACTION</th></tr></thead><tbody id="scanner-tokens"><tr><td colspan="8" class="empty">Loading scanner…</td></tr></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>TOKEN</th><th>SOURCE</th><th>PRICE</th><th>5M BUY / SELL</th><th>5M VOL</th><th>LIQUIDITY</th><th>AGE</th><th>SCORE</th><th>ACTION</th></tr></thead><tbody id="scanner-tokens"><tr><td colspan="9" class="empty">Loading scanner…</td></tr></tbody></table></div>
         <article class="panel" id="persistent-watchlist-panel" style="margin-top:18px">
           <div class="panel-heading"><div><h3>Persistent Watchlist</h3><p>Tokens retained from previous discoveries and rechecked against live market data.</p></div><div class="stat-value" id="watchlist-count">0</div></div>
           <div class="watchlist-summary" id="watchlist-summary">Waiting for the first scanner refresh.</div>
           <div class="table-wrap"><table><thead><tr><th>TOKEN</th><th>PRICE</th><th>BUY PRESSURE</th><th>LIQUIDITY</th><th>SCORE</th><th>STATUS</th></tr></thead><tbody id="watchlist-rows"><tr><td colspan="6" class="empty">No retained tokens yet.</td></tr></tbody></table></div>
         </article>
-        <div class="notice">Scanner source: DexScreener latest token-profile and boost feeds plus listed Solana pairs. This feed does not include every new Pump.fun mint; bonding-curve-only launches may not appear until indexed by DexScreener. Scoring evaluates transaction pressure, volume acceleration, liquidity, early price movement, pair age and transaction activity. It does not yet verify unique buyers, wallet independence, smart money or holder distribution. Paid promotion is not awarded score points.</div>
+        <div class="notice">Source tabs reflect where each token was discovered: Pump.fun on-chain create transactions, DexScreener discovery feeds, and GeckoTerminal new-pool listings. A token may appear in multiple tabs if multiple sources independently discover it. Pump.fun tokens without a DEX pair remain visible with a pending-market status. Scores use available market data and are not a guarantee of future performance.</div>
       </section>
 
       <section class="page" id="page-signals">
