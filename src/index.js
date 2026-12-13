@@ -389,6 +389,39 @@ export default {
         if (url.pathname === "/api/health") {
           return json({ ok: true, app: "Solana Meme Coin Intelligence", version: "0.2.0", providers: ["DexScreener", "GeckoTerminal", "Helius DAS"] });
         }
+        if (url.pathname === "/api/diagnostics") {
+          const diagnostics = {
+            ok: true,
+            worker: "online",
+            helius: { configured: Boolean(env.HELIUS_API_KEY) },
+            providers: {}
+          };
+          const checks = [
+            ["helius", async () => {
+              if (!env.HELIUS_API_KEY) throw new Error("HELIUS_API_KEY missing in Worker environment");
+              const result = await heliusRpc(env, "getSignaturesForAddress", [PUMP_FUN_PROGRAM_ID, { limit: 5, commitment: "confirmed" }]);
+              return { signatures: Array.isArray(result) ? result.length : 0 };
+            }],
+            ["dexScreener", async () => {
+              const response = await fetch("https://api.dexscreener.com/token-profiles/latest/v1", { headers: { accept: "application/json" }, signal: AbortSignal.timeout(7000) });
+              if (!response.ok) throw new Error("HTTP " + response.status);
+              const data = await response.json();
+              return { items: Array.isArray(data) ? data.length : 0 };
+            }],
+            ["geckoTerminal", async () => {
+              const response = await fetch("https://api.geckoterminal.com/api/v2/networks/solana/new_pools?page=1&include=base_token,quote_token", { headers: { accept: "application/json;version=20230203" }, signal: AbortSignal.timeout(7000) });
+              if (!response.ok) throw new Error("HTTP " + response.status);
+              const data = await response.json();
+              return { pools: Array.isArray(data.data) ? data.data.length : 0 };
+            }]
+          ];
+          await Promise.all(checks.map(async ([name, check]) => {
+            try { diagnostics.providers[name] = { ok: true, ...(await check()) }; }
+            catch (error) { diagnostics.providers[name] = { ok: false, error: error.message }; }
+          }));
+          diagnostics.ok = Object.values(diagnostics.providers).some(provider => provider.ok);
+          return json(diagnostics, diagnostics.ok ? 200 : 502);
+        }
         if (url.pathname === "/api/tokens") {
           // Share one short-lived result across page refreshes to avoid repeatedly
           // hitting DexScreener's discovery endpoints and triggering HTTP 429.
