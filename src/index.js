@@ -273,7 +273,7 @@ function collectPumpCreateMints(tx) {
     return programId === PUMP_FUN_PROGRAM_ID;
   });
   const createLogged = (tx.meta?.logMessages || []).some(line =>
-    /Program log: Instruction: Create(?:V2)?\\b/i.test(line)
+    /Program log: Instruction: Create(?:V2)?\b/i.test(line)
   );
   if (pumpInvoked && createLogged) {
     for (const balance of (tx.meta?.postTokenBalances || [])) {
