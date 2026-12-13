@@ -146,6 +146,12 @@ function deriveEarlySignals(token) {
   if (change > 20) risks.push("Rapid price extension");
   if (pressure < 45) risks.push("Weak buy pressure");
   if (sells > buys) risks.push("Sells exceed buys");
+  if (token.onChain?.dataAvailable) {
+    if (token.onChain.mintAuthority) risks.push("Mint authority active");
+    if (token.onChain.freezeAuthority) risks.push("Freeze authority active");
+  } else {
+    risks.push("On-chain authority check unavailable");
+  }
   return { signals, risks: risks.length ? risks.join(" · ") : "No basic risk flag from available metrics" };
 }
 
