@@ -337,9 +337,9 @@ function tokenRow(token, scanner = false) {
   const status = token.candidate ? '<span class="tag">EARLY CANDIDATE*</span>' : '<span class="tag watch">WATCH</span>';
   const action = `<button class="small-btn" data-trade="${esc(token.address)}" ${token.marketAvailable === false ? 'disabled title="Waiting for Pump.fun price data"' : ""}>Paper BUY</button>`;
   if (!scanner) return `<tr><td data-label="TOKEN"><div class="token-cell"><span class="token-avatar">${logo}</span><span><b class="token-name">${esc(token.symbol)}</b><small class="token-sub">${esc(token.name)}</small></span></div></td><td>${money(token.priceUsd)}</td><td class="${m.buyPressure >= 0 ? "positive" : "negative"}">${pct(m.buyPressure)}</td><td>${money(m.liquidityUsd)}</td><td data-label="SCANNER SCORE" class="score">${token.scorePercent}%</td><td>${status}</td></tr>`;
-  const sourceLabel = (token.discoverySources || [token.discoverySource || "dexscreener"]).map(source => source === "pump.fun" ? "Pump.fun" : source === "geckoterminal" ? "GeckoTerminal" : "DexScreener").join(" + ");
-  const marketLabel = token.marketAvailable === false ? '<span class="tag watch">PENDING PUMP DATA</span>' : esc(sourceLabel);
-  return `<tr><td><div class="token-cell"><span class="token-avatar">${logo}</span><span><button class="project-link" data-project="${esc(token.address)}">${esc(token.symbol)}</button><small class="token-sub" title="${esc(token.address)}">${shortAddress(token.address)}</small></span></div></td><td>${marketLabel}</td><td>${money(token.priceUsd)}</td><td>${m.buys5m} / ${m.sells5m}<small class="token-sub">${pct(m.buyPressure)} buy pressure</small></td><td>${money(m.volume5m)}</td><td>${money(m.liquidityUsd)}</td><td>${m.ageMinutes == null ? "—" : m.ageMinutes + "m"}</td><td class="score">${token.scorePercent}%<small class="token-sub">${token.score}/80 pts</small></td><td>${action}</td></tr>`;
+  const pumpStatus = token.complete ? '<span class="tag">GRADUATED</span>' : token.bondingCurve ? '<span class="tag watch">BONDING CURVE</span>' : '<span class="tag watch">PENDING</span>';
+  const curveOrPool = token.pumpSwapPool ? "PUMP SWAP" : token.bondingCurve ? "BONDING CURVE" : "—";
+  return `<tr><td><div class="token-cell"><span class="token-avatar">${logo}</span><span><button class="project-link" data-project="${esc(token.address)}">${esc(token.symbol)}</button><small class="token-sub" title="${esc(token.address)}">${shortAddress(token.address)}</small></span></div></td><td>${pumpStatus}</td><td>${money(token.marketCap || 0)}</td><td>${curveOrPool}</td><td>${token.createdAt ? new Date(token.createdAt).toLocaleString() : "—"}</td><td class="score">—</td><td>${action}</td></tr>`;
 }
 function renderTokenTables() {
   filterScanner();
@@ -495,7 +495,7 @@ function renderScannerSourceTabs() {
 function filterScanner() {
   const query = ($("token-search")?.value || "").toLowerCase();
   const filtered = tokens.filter(t => (t.symbol + " " + t.name + " " + t.address).toLowerCase().includes(query));
-  $("scanner-tokens").innerHTML = filtered.map(t => tokenRow(t, true)).join("") || '<tr><td colspan="9" class="empty">No tokens discovered from this source yet.</td></tr>';
+  $("scanner-tokens").innerHTML = filtered.map(t => tokenRow(t, true)).join("") || '<tr><td colspan="7" class="empty">No Pump.fun tokens discovered yet.</td></tr>';
   document.querySelectorAll("[data-trade]").forEach(btn => btn.addEventListener("click", () => {
     const token = tokens.find(t => t.address === btn.dataset.trade);
     if (!token || token.marketAvailable === false || !(Number(token.priceUsd) > 0)) return;
