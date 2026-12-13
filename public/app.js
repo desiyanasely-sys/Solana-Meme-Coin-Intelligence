@@ -214,7 +214,7 @@ function mergeDiscoveredTokensIntoWatchlist(discovered) {
   const byMint = new Map(account.watchlist.map(item => [item.address, item]));
   for (const token of discovered) {
     const previous = byMint.get(token.address);
-    byMint.set(token.address, { ...(previous || {}), ...token, firstSeenAt: previous?.firstSeenAt || now, lastSeenAt: now, lastMarketUpdateAt: now, marketAvailable: true });
+    byMint.set(token.address, { ...(previous || {}), ...token, firstSeenAt: previous?.firstSeenAt || token.firstSeenAt || now, lastSeenAt: now, lastMarketUpdateAt: token.marketAvailable === false ? (previous?.lastMarketUpdateAt || null) : now, marketAvailable: token.marketAvailable !== false });
   }
   account.watchlist = [...byMint.values()].sort((a,b) => new Date(b.lastSeenAt || 0) - new Date(a.lastSeenAt || 0)).slice(0,300);
   saveAccount();
