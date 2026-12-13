@@ -216,7 +216,7 @@ function mergeDiscoveredTokensIntoWatchlist(discovered) {
   for (const token of discovered) {
     const previous = byMint.get(token.address);
     const mergedSources = [...new Set([...(previous?.discoverySources || (previous?.discoverySource ? [previous.discoverySource] : [])), ...(token.discoverySources || (token.discoverySource ? [token.discoverySource] : []))])];
-    byMint.set(token.address, { ...(previous || {}), ...token, discoverySources: mergedSources, discoverySource: token.discoverySource || previous?.discoverySource || mergedSources[0] || "dexscreener", firstSeenAt: previous?.firstSeenAt || token.firstSeenAt || now, lastSeenAt: now, lastMarketUpdateAt: token.marketAvailable === false ? (previous?.lastMarketUpdateAt || null) : now, marketAvailable: token.marketAvailable !== false });
+    byMint.set(token.address, { ...(previous || {}), ...token, discoverySources: mergedSources, discoverySource: token.discoverySource || previous?.discoverySource || mergedSources[0] || "dexscreener", firstSeenAt: previous?.firstSeenAt || token.firstSeenAt || now, lastSeenAt: now, lastMarketUpdateAt: token.marketAvailable === false ? (previous?.lastMarketUpdateAt || null) : now, marketAvailable: Boolean(token.marketAvailable) });
   }
   account.watchlist = [...byMint.values()].sort((a,b) => new Date(b.lastSeenAt || 0) - new Date(a.lastSeenAt || 0)).slice(0,300);
   saveAccount();
@@ -266,7 +266,6 @@ async function loadTokens() {
     tokens = Array.isArray(data.tokens) ? data.tokens : [];
     renderScannerSourceTabs();
     mergeDiscoveredTokensIntoWatchlist(tokens);
-    await refreshPersistentWatchlist();
     lastTokensUpdatedAt = data.updatedAt || new Date().toISOString();
     tokenDataIsStale = false;
     const signalStatus = $("signal-data-status");
@@ -275,6 +274,7 @@ async function loadTokens() {
       $("connection-label").textContent = response.ok ? "Pump.fun connected" : "Pump.fun partial";
       $("nav-count").textContent = tokens.length;
       renderTokenTables();
+      refreshPersistentWatchlist().catch(error => console.warn("Pump.fun watchlist refresh:", error));
       await refreshPositionMarks();
       renderDashboard();
       renderPaper();
@@ -504,7 +504,7 @@ async function openProjectDetails(address) {
  $("project-subtitle").textContent=`${token.symbol||"Token"} · ${shortAddress(address)}`;
  $("project-source").textContent="LOADING LIVE DETAILS";
  $("project-loading").hidden=false;
- $("project-loading").textContent="Loading live pair data. Scanner snapshot is ready as fallback…";
+ $("project-loading").textContent="Loading Pump.fun coin metadata…";
  $("project-content").hidden=false;
 
  let pair=null, loadError="";
@@ -557,7 +557,7 @@ async function openProjectDetails(address) {
  $("project-disclaimer").textContent=token.onChain?.dataAvailable
    ?"On-chain metadata is available. Market data and project links are provider-supplied; verify independently."
    :"On-chain authority metadata is unavailable for this mint. Verify the contract independently.";
- $("project-source").textContent=pair?"LIVE PAIR DATA":"SCANNER SNAPSHOT";
+ $("project-source").textContent="PUMP.FUN COIN DATA";
  $("project-loading").hidden=!loadError;
  if(loadError) $("project-loading").textContent=`Live pair data unavailable (${loadError}). Showing the latest scanner snapshot instead; some project details may be incomplete.`;
  $("project-content").hidden=false;
