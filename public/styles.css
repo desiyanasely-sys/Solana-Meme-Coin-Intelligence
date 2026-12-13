@@ -247,3 +247,13 @@
   .dash-simple-grid .stat-card strong { font-size:1.18rem; }
   .dashboard-quick-links { flex-direction:column; }
 }
+
+
+/* MEME INTEL account login and cloud sync */
+.account-auth-panel { max-width:640px; }
+.account-auth-panel label { display:block; margin:14px 0; }
+.account-auth-panel input { display:block; width:100%; margin-top:7px; }
+.auth-actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:16px; }
+.auth-actions button { flex:1; min-width:150px; }
+#account-auth-user { padding-top:10px; }
+#auth-message { color:var(--muted); font-size:.85rem; margin-top:12px; }
