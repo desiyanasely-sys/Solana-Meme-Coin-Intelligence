@@ -2,3 +2,5 @@
 
 /* Independent Early Signal Intelligence module */
 .signal-stack{display:flex;flex-wrap:wrap;gap:5px;min-width:170px}.signal-tag{display:inline-block;padding:4px 6px;border-radius:5px;font:8px "DM Mono";letter-spacing:.2px;white-space:normal}.signal-strong{background:#16372e;color:#55e0ad}.signal-positive{background:#183329;color:#7be0a8}.signal-info{background:#1a2c43;color:#91baff}.signal-warning{background:#3b2b1b;color:#f2c16d}.signal-neutral{background:#202a38;color:#aab7ca}.signal-risk{color:#d5b77f;font:9px "DM Mono";white-space:normal;min-width:145px}@media(max-width:720px){#page-signals .stats-grid{grid-template-columns:repeat(2,minmax(0,1fr))}#page-signals .table-wrap{overflow:auto}}
+
+.signal-data-status{margin:12px 0;padding:11px 13px;border:1px solid #805c25;background:#332716;color:#ffd28a;border-radius:7px;font:10px/1.5 "DM Mono",monospace}.signal-data-status[hidden]{display:none}
