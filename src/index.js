@@ -233,6 +233,13 @@ function collectPumpCreateMints(tx) {
     const programId = instruction?.programId?.toString?.() || instruction?.programId ||
       (Number.isInteger(instruction?.programIdIndex) ? accountKeys[instruction.programIdIndex] : null);
     if (programId !== PUMP_FUN_PROGRAM_ID) continue;
+    // Parsed Helius responses expose instruction accounts as public-key strings.
+    // Any canonical "...pump" mint in a Pump.fun program instruction is a
+    // candidate even when the transaction is a buy/sell rather than Create.
+    for (const account of (instruction.accounts || [])) {
+      const address = typeof account === "string" ? account : (account?.pubkey?.toString?.() || account?.pubkey);
+      if (typeof address === "string" && address.endsWith("pump") && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) found.add(address);
+    }
     const data = String(instruction.data || "");
     const discriminator = decodeBase58Bytes(data).slice(0, 8).join(",");
     const parsedType = String(instruction.parsed?.type || "");
@@ -284,7 +291,7 @@ async function discoverPumpMints(env, statuses) {
     const batch = queue.slice(0, 25);
     const txs = await Promise.all(batch.map(signature =>
       heliusRpc(env, "getTransaction", [signature, {
-        encoding: "json", commitment: "confirmed", maxSupportedTransactionVersion: 1
+        encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 1
       }]).then(tx => ({ signature, tx })).catch(error => ({ signature, error: error.message }))
     ));
 
