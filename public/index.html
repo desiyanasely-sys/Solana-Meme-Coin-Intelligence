@@ -52,10 +52,10 @@
       </section>
 
       <section class="page" id="page-scanner">
-        <div class="toolbar"><div><h2>Early Scanner</h2><p>New Solana tokens ranked by observable market activity.</p></div><button class="secondary-btn" id="scanner-refresh">↻ Refresh scan</button></div>
+        <div class="toolbar"><div><h2>Early Scanner</h2><p>Latest DexScreener profile/boost listings ranked by observable market activity. This is not yet a complete Pump.fun new-mint feed.</p></div><button class="secondary-btn" id="scanner-refresh">↻ Refresh scan</button></div>
         <div class="filter-row"><input id="token-search" type="search" placeholder="Search token name, symbol or mint address…"><select id="score-filter"><option value="0">All scores</option><option value="50">50% and above</option><option value="70">70% and above</option></select><select id="liquidity-filter"><option value="0">Any liquidity</option><option value="10000">$10K+ liquidity</option><option value="25000">$25K+ liquidity</option><option value="50000">$50K+ liquidity</option></select></div>
         <div class="table-wrap"><table><thead><tr><th>TOKEN</th><th>PRICE</th><th>5M BUY / SELL</th><th>5M VOL</th><th>LIQUIDITY</th><th>AGE</th><th>SCORE</th><th>ACTION</th></tr></thead><tbody id="scanner-tokens"><tr><td colspan="8" class="empty">Loading scanner…</td></tr></tbody></table></div>
-        <div class="notice">Scanner source: DexScreener public endpoints. The scanner currently evaluates transaction pressure, volume acceleration, liquidity, early price movement, token-pair age and boost presence. It does not yet verify wallet independence or holder distribution.</div>
+        <div class="notice">Scanner source: DexScreener latest token-profile and boost feeds plus listed Solana pairs. This feed does not include every new Pump.fun mint; bonding-curve-only launches may not appear until indexed by DexScreener. Scoring evaluates transaction pressure, volume acceleration, liquidity, early price movement, pair age and transaction activity. It does not yet verify unique buyers, wallet independence, smart money or holder distribution. Paid promotion is not awarded score points.</div>
       </section>
 
       <section class="page" id="page-paper">
