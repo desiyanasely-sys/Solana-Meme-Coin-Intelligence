@@ -283,9 +283,8 @@ function positionValue(pos) { const t = tokens.find(x => x.address === pos.mint)
 function positionPnl(pos) { const price = positionValue(pos); return (price - pos.avgPrice) * pos.quantity - pos.entryFees; }
 function totalEquity() { return account.cash + account.positions.reduce((sum,p) => sum + positionValue(p) * p.quantity, 0); }
 function renderLivePaperBalance() {
-  const equity=totalEquity(), balance=$("live-paper-equity"), cash=$("live-paper-cash");
+  const equity=totalEquity(), balance=$("live-paper-equity");
   if(balance) balance.textContent=money(equity);
-  if(cash) cash.textContent=`Cash ${money(account.cash)}`;
   const chip=$("live-paper-balance");
   if(chip) chip.classList.toggle("is-negative",equity<Number(account.initialBalance||STARTING_BALANCE));
 }
