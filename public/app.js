@@ -377,7 +377,7 @@ function renderLivePaperBalance() {
 }
 function renderDashboard() {
   renderLivePaperBalance();
-  const openPnl = account.positions.reduce((s,p) => s + positionPnl(p), 0);
+  const openPnl = account.positions.reduce((sum,p) => sum + positionPnl(p), 0);
   $("dash-balance").textContent = money(totalEquity());
   $("dash-open").textContent = account.positions.length;
   $("dash-pnl").textContent = money(openPnl);
@@ -388,40 +388,19 @@ function renderDashboard() {
   $("dash-closed-trades").textContent = closed.length;
 
   const n = tokens.length;
-  const volume = tokens.reduce((sum,t) => sum + Number(t.metrics?.volume5m || 0),0);
   const pressure = n ? tokens.reduce((sum,t) => sum + Number(t.metrics?.buyPressure || 0),0) / n : 0;
   $("dash-market-pairs").textContent = compact(n);
-  $("dash-market-volume").textContent = money(volume);
   $("dash-market-pressure").textContent = pct(pressure);
   const bias = n ? (pressure >= 55 ? "BUYERS" : pressure <= 45 ? "SELLERS" : "BALANCED") : "—";
   $("dash-market-bias").textContent = bias;
   $("dash-market-bias-note").textContent = n ? (bias === "BUYERS" ? "Buying pressure leads" : bias === "SELLERS" ? "Selling pressure leads" : "No clear side dominates") : "Waiting for market data";
 
-  const topBuy = [...tokens].sort((x,y) => Number(y.metrics?.buyPressure || 0) - Number(x.metrics?.buyPressure || 0)).slice(0,4);
-  const topSell = [...tokens].sort((x,y) => Number(x.metrics?.buyPressure || 0) - Number(y.metrics?.buyPressure || 0)).slice(0,4);
-  const activityList = (list,side) => list.map(t => {
-    const p = Number(t.metrics?.buyPressure || 0), value = side === "buy" ? p : 100-p;
-    return `<div class="dash-token-row"><div><button class="project-link" data-project="${esc(t.address)}">${esc(t.symbol || t.name)}</button><small>${esc(t.name || "")}</small></div><strong class="${side === "buy" ? "positive" : "negative"}">${pct(value)}</strong></div>`;
-  }).join("") || '<div class="empty">No tracked pairs available.</div>';
-  $("dash-top-buy").innerHTML = activityList(topBuy,"buy");
-  $("dash-top-sell").innerHTML = activityList(topSell,"sell");
-
-  const analyses = tokens.map(token => ({token,analysis:deriveEarlySignals(token)}));
+  const analyses = tokens.map(token => ({analysis:deriveEarlySignals(token)}));
   const count = name => analyses.filter(row => row.analysis.signals.some(signal => signal.name === name)).length;
   $("dash-signal-accumulation").textContent = count("EARLY ACCUMULATION");
   $("dash-signal-pressure").textContent = count("INCREASING BUY PRESSURE");
   $("dash-signal-volume").textContent = count("VOLUME EXPANSION");
   $("dash-signal-breakout").textContent = count("MOMENTUM BREAKOUT");
-
-  $("dash-active-positions").innerHTML = account.positions.map(pos => {
-    const price = positionValue(pos), pnl = positionPnl(pos);
-    return `<div class="dash-position-row"><div><b>${esc(pos.symbol)}</b><small>${shortAddress(pos.mint)} · Mark ${money(price)}</small></div><strong class="${pnl >= 0 ? "positive" : "negative"}">${money(pnl)}</strong></div>`;
-  }).join("") || '<div class="empty">No open positions. Start a simulation from Early Signals or Paper Trading.</div>';
-
-  const trades = account.trades.slice(0,5).map(t => ({time:t.time,label:`Paper ${t.type} · ${t.symbol}`,detail:`${money(t.amount)} · ${new Date(t.time).toLocaleString()}`,tone:t.type === "BUY" ? "positive" : (t.realized >= 0 ? "positive" : "negative")}));
-  const signals = analyses.filter(row => row.analysis.signals.some(s => s.name !== "NO CLEAR SIGNAL")).slice(0,3).map(row => ({time:lastTokensUpdatedAt || new Date().toISOString(),label:`Signal · ${row.token.symbol}`,detail:row.analysis.signals.map(s=>s.name).join(" · "),tone:"signal-activity"}));
-  const recent = [...trades,...signals].sort((x,y)=>new Date(y.time)-new Date(x.time)).slice(0,6);
-  $("dash-recent-activity").innerHTML = recent.map(item => `<div class="dash-activity-row"><span class="activity-dot ${item.tone}"></span><div><b>${esc(item.label)}</b><small>${esc(item.detail)}</small></div></div>`).join("") || '<div class="empty">No recent trades or notable signals yet.</div>';
 }
 function renderPaper() {
   renderLivePaperBalance();
