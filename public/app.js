@@ -30,7 +30,22 @@ function nav(page) {
   if (page === "journal") renderJournal();
   if (page === "settings") renderSettings();
 }
-document.querySelectorAll("[data-page]").forEach(el => el.addEventListener("click", e => { e.preventDefault(); nav(el.dataset.page); }));
+const menuToggle = $("menu-toggle");
+const pageMenu = $("page-menu");
+function closePageMenu() {
+  if (!menuToggle || !pageMenu) return;
+  pageMenu.hidden = true;
+  menuToggle.setAttribute("aria-expanded", "false");
+  menuToggle.classList.remove("is-open");
+}
+menuToggle?.addEventListener("click", () => {
+  const opening = pageMenu.hidden;
+  pageMenu.hidden = !opening;
+  menuToggle.setAttribute("aria-expanded", String(opening));
+  menuToggle.classList.toggle("is-open", opening);
+});
+document.addEventListener("keydown", event => { if (event.key === "Escape") closePageMenu(); });
+document.querySelectorAll("[data-page]").forEach(el => el.addEventListener("click", e => { e.preventDefault(); nav(el.dataset.page); closePageMenu(); }));
 document.querySelectorAll("[data-goto]").forEach(el => el.addEventListener("click", () => nav(el.dataset.goto)));
 
 async function refreshPositionMarks() {
