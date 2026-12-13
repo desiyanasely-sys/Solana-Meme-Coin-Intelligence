@@ -335,10 +335,10 @@ function tokenRow(token, scanner = false) {
   const m = token.metrics;
   const logo = token.logo ? `<img src="${esc(token.logo)}" alt="" loading="lazy" onerror="this.remove()">` : esc((token.symbol || "?").slice(0,2));
   const status = token.candidate ? '<span class="tag">EARLY CANDIDATE*</span>' : '<span class="tag watch">WATCH</span>';
-  const action = `<button class="small-btn" data-trade="${esc(token.address)}" ${token.marketAvailable === false ? 'disabled title="Waiting for DEX market"' : ""}>Paper BUY</button>`;
+  const action = `<button class="small-btn" data-trade="${esc(token.address)}" ${token.marketAvailable === false ? 'disabled title="Waiting for Pump.fun price data"' : ""}>Paper BUY</button>`;
   if (!scanner) return `<tr><td data-label="TOKEN"><div class="token-cell"><span class="token-avatar">${logo}</span><span><b class="token-name">${esc(token.symbol)}</b><small class="token-sub">${esc(token.name)}</small></span></div></td><td>${money(token.priceUsd)}</td><td class="${m.buyPressure >= 0 ? "positive" : "negative"}">${pct(m.buyPressure)}</td><td>${money(m.liquidityUsd)}</td><td data-label="SCANNER SCORE" class="score">${token.scorePercent}%</td><td>${status}</td></tr>`;
   const sourceLabel = (token.discoverySources || [token.discoverySource || "dexscreener"]).map(source => source === "pump.fun" ? "Pump.fun" : source === "geckoterminal" ? "GeckoTerminal" : "DexScreener").join(" + ");
-  const marketLabel = token.marketAvailable === false ? '<span class="tag watch">NO DEX PAIR</span>' : esc(sourceLabel);
+  const marketLabel = token.marketAvailable === false ? '<span class="tag watch">PENDING PUMP DATA</span>' : esc(sourceLabel);
   return `<tr><td><div class="token-cell"><span class="token-avatar">${logo}</span><span><button class="project-link" data-project="${esc(token.address)}">${esc(token.symbol)}</button><small class="token-sub" title="${esc(token.address)}">${shortAddress(token.address)}</small></span></div></td><td>${marketLabel}</td><td>${money(token.priceUsd)}</td><td>${m.buys5m} / ${m.sells5m}<small class="token-sub">${pct(m.buyPressure)} buy pressure</small></td><td>${money(m.volume5m)}</td><td>${money(m.liquidityUsd)}</td><td>${m.ageMinutes == null ? "—" : m.ageMinutes + "m"}</td><td class="score">${token.scorePercent}%<small class="token-sub">${token.score}/80 pts</small></td><td>${action}</td></tr>`;
 }
 function renderTokenTables() {
@@ -481,32 +481,20 @@ function renderTokenRisk() {
   }).join("") || '<div class="empty">No tokens match this risk filter in the current scanner snapshot.</div>';
   document.querySelectorAll("[data-risk-project]").forEach(btn => btn.addEventListener("click", () => openProjectDetails(btn.dataset.riskProject)));
 }
-function tokenSources(token) {
-  if (Array.isArray(token.discoverySources) && token.discoverySources.length) return token.discoverySources;
-  if (token.discoverySource) return [token.discoverySource];
-  if (token.discoveredBy === "helius-pump-program" || token.dexId === "pump.fun") return ["pump.fun"];
-  return ["dexscreener"];
-}
+function tokenSources(token) { return ['pump.fun']; }
 function renderScannerSourceTabs() {
-  const counts = {
-    "pump.fun": tokens.filter(token => tokenSources(token).includes("pump.fun")).length,
-    "dexscreener": tokens.filter(token => tokenSources(token).includes("dexscreener")).length,
-    "geckoterminal": tokens.filter(token => tokenSources(token).includes("geckoterminal")).length
-  };
-  $("source-count-pump").textContent = counts["pump.fun"];
-  $("source-count-dex").textContent = counts.dexscreener;
-  $("source-count-gecko").textContent = counts.geckoterminal;
-  document.querySelectorAll("[data-source]").forEach(button => {
-    const active = button.dataset.source === activeScannerSource;
-    button.classList.toggle("active", active);
-    button.setAttribute("aria-selected", String(active));
+  const count = tokens.length;
+  const pumpCount = $('source-count-pump');
+  if (pumpCount) pumpCount.textContent = count;
+  document.querySelectorAll('[data-source]').forEach(button => {
+    const active = button.dataset.source === 'pump.fun';
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', String(active));
   });
 }
 function filterScanner() {
   const query = ($("token-search")?.value || "").toLowerCase();
-  const minScore = Number($("score-filter")?.value || 0);
-  const minLiq = Number($("liquidity-filter")?.value || 0);
-  const filtered = tokens.filter(t => tokenSources(t).includes(activeScannerSource) && (t.symbol + " " + t.name + " " + t.address).toLowerCase().includes(query) && t.scorePercent >= minScore && Number(t.metrics?.liquidityUsd || 0) >= minLiq);
+  const filtered = tokens.filter(t => (t.symbol + " " + t.name + " " + t.address).toLowerCase().includes(query));
   $("scanner-tokens").innerHTML = filtered.map(t => tokenRow(t, true)).join("") || '<tr><td colspan="9" class="empty">No tokens discovered from this source yet.</td></tr>';
   document.querySelectorAll("[data-trade]").forEach(btn => btn.addEventListener("click", () => {
     const token = tokens.find(t => t.address === btn.dataset.trade);
@@ -515,7 +503,7 @@ function filterScanner() {
   }));
 }
 function selectScannerSource(source) {
-  if (!["pump.fun", "dexscreener", "geckoterminal"].includes(source)) return;
+  if (source !== "pump.fun") return;
   activeScannerSource = source;
   renderScannerSourceTabs();
   filterScanner();
