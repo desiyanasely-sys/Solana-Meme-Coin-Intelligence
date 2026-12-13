@@ -89,6 +89,29 @@
         <div class="notice"><b>Data integrity:</b> Market summaries use only token pairs returned by connected discovery feeds, not the entire Solana network. Signals are descriptive, not buy/sell recommendations. Paper trading is a local simulation and does not execute real transactions.</div>
       </section>
 
+      <section class="page" id="page-project">
+        <div class="toolbar project-toolbar"><div><button class="text-btn" data-goto="scanner">← Back to scanner</button><h2 id="project-title">Project Details</h2><p id="project-subtitle">Token profile and market data.</p></div><span class="data-source-label" id="project-source">LOADING</span></div>
+        <div id="project-loading" class="panel project-loading">Loading project information…</div>
+        <div id="project-content" hidden>
+          <div class="project-hero panel"><div class="project-identity"><img id="project-logo" alt="" hidden><div><h2 id="project-name">—</h2><p id="project-symbol">—</p></div></div><div class="project-links" id="project-links"></div></div>
+          <div class="stats-grid project-stats">
+            <article class="stat-card"><span>PRICE (USD)</span><strong id="project-price">—</strong><small>Latest pair price</small></article>
+            <article class="stat-card"><span>MARKET CAP / FDV</span><strong id="project-marketcap">—</strong><small>Provider estimate</small></article>
+            <article class="stat-card"><span>LIQUIDITY</span><strong id="project-liquidity">—</strong><small>Selected pair</small></article>
+            <article class="stat-card"><span>SCANNER SCORE</span><strong id="project-score">—</strong><small id="project-score-note">Current snapshot</small></article>
+          </div>
+          <div class="dash-two-column project-detail-grid">
+            <article class="panel"><h3>Market Activity</h3><div class="project-data-rows">
+              <div><span>5-minute volume</span><b id="project-volume5m">—</b></div><div><span>1-hour volume</span><b id="project-volume1h">—</b></div><div><span>5-minute buys / sells</span><b id="project-buys-sells">—</b></div><div><span>Buy pressure</span><b id="project-pressure">—</b></div><div><span>Price change · 5m</span><b id="project-change5m">—</b></div><div><span>Price change · 1h</span><b id="project-change1h">—</b></div><div><span>Pool age</span><b id="project-age">—</b></div>
+            </div></article>
+            <article class="panel"><h3>Project &amp; Contract</h3><div class="project-data-rows">
+              <div><span>Network</span><b>Solana</b></div><div><span>DEX</span><b id="project-dex">—</b></div><div class="contract-row"><span>Token contract</span><b id="project-contract">—</b><button class="small-btn" id="project-copy-contract">Copy address</button></div><div><span>Pair address</span><b id="project-pair">—</b></div><div><span>On-chain authority</span><b id="project-authority">Not verified</b></div>
+            </div></article>
+          </div>
+          <div class="notice" id="project-disclaimer">Verify contract addresses and external links independently before interacting with a token.</div>
+        </div>
+      </section>
+
       <section class="page" id="page-scanner">
         <div class="toolbar"><div><h2>Early Scanner</h2><p>Latest DexScreener profile/boost listings ranked by observable market activity. This is not yet a complete Pump.fun new-mint feed.</p></div><button class="secondary-btn" id="scanner-refresh">↻ Refresh scan</button></div>
         <div class="filter-row"><input id="token-search" type="search" placeholder="Search token name, symbol or mint address…"><select id="score-filter"><option value="0">All scores</option><option value="50">50% and above</option><option value="70">70% and above</option></select><select id="liquidity-filter"><option value="0">Any liquidity</option><option value="10000">$10K+ liquidity</option><option value="25000">$25K+ liquidity</option><option value="50000">$50K+ liquidity</option></select></div>
