@@ -207,7 +207,15 @@ function collectPumpCreateMints(tx) {
   const found = new Set();
   const message = tx.transaction?.message || {};
   const rawKeys = message.accountKeys || [];
-  const accountKeys = rawKeys.map(key => typeof key === "string" ? key : (key?.pubkey?.toString?.() || key?.pubkey));
+  const staticAccountKeys = rawKeys.map(key => typeof key === "string" ? key : (key?.pubkey?.toString?.() || key?.pubkey));
+  // Versioned Solana transactions can reference programs/accounts through
+  // address lookup tables. Their indexes follow static keys, writable, readonly.
+  const loaded = tx.meta?.loadedAddresses || {};
+  const accountKeys = [
+    ...staticAccountKeys,
+    ...(loaded.writable || []),
+    ...(loaded.readonly || [])
+  ];
   const instructions = [
     ...(message.instructions || []),
     ...((tx.meta?.innerInstructions || []).flatMap(group => group.instructions || []))
@@ -539,7 +547,11 @@ export default {
                     encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 1
                   }]);
                   const message = tx?.transaction?.message || {};
-                  const accountKeys = message.accountKeys || [];
+                  const accountKeys = [
+                    ...(message.accountKeys || []),
+                    ...(tx?.meta?.loadedAddresses?.writable || []),
+                    ...(tx?.meta?.loadedAddresses?.readonly || [])
+                  ].map(key => typeof key === "string" ? key : (key?.pubkey?.toString?.() || key?.pubkey));
                   const instructions = [...(message.instructions || []), ...((tx?.meta?.innerInstructions || []).flatMap(group => group.instructions || []))];
                   const pumpInstructions = instructions.filter(instruction => {
                     const programId = Number.isInteger(instruction?.programIdIndex) ? accountKeys[instruction.programIdIndex] : (instruction?.programId || null);
