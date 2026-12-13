@@ -318,6 +318,7 @@ async function fetchGeckoPoolsForMints(mints, statuses) {
       return {
         address, name, symbol: name, pairAddress: a.address || pool.id,
         dexId: "geckoterminal", url: `https://www.geckoterminal.com/solana/pools/${a.address || pool.id}`,
+        discoverySource: "geckoterminal", discoverySources: ["geckoterminal"],
         priceUsd: pair.priceUsd, marketCap: pair.marketCap, fdv: pair.fdv,
         logo: null, ...scorePair(pair)
       };
