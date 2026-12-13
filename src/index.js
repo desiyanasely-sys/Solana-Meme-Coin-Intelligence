@@ -40,8 +40,8 @@ function scorePair(pair) {
   let liquidityPoints = liquidity >= 50000 ? 15 : liquidity >= 25000 ? 12 : liquidity >= 10000 ? 9 : liquidity >= 5000 ? 4 : 0;
   let momentumPoints = change5m > 0 && change5m <= 12 && change1h < 60 ? 15 : change5m > -5 && change5m <= 20 && change1h < 100 ? 9 : change5m > 20 ? 3 : 0;
   let agePoints = age !== null && age <= 30 ? 10 : age !== null && age <= 180 ? 7 : age !== null && age <= 360 ? 4 : 0;
-  const boostPoints = Number(pair.boosts?.active || 0) > 0 ? 5 : 0;
-  const score = pressurePoints + volumePoints + liquidityPoints + momentumPoints + agePoints + boostPoints;
+  const activityPoints = total >= 50 ? 5 : total >= 20 ? 3 : total >= 8 ? 1 : 0;
+  const score = pressurePoints + volumePoints + liquidityPoints + momentumPoints + agePoints + activityPoints;
   const coverage = 80;
   const passLiquidity = liquidity >= 10000;
   const hasTrades = total >= 8;
@@ -66,7 +66,7 @@ function scorePair(pair) {
       holderGrowth: null
     },
     missingMetrics: ["Unique buyer growth", "Smart money wallet tracking", "Holder growth"],
-    dataCoverage: "DEX Screener proxy metrics only; on-chain wallet metrics are not connected yet."
+    dataCoverage: "Discovery is limited to DexScreener latest profile/boost feeds and listed pairs; this is not a complete Pump.fun new-mint stream. On-chain wallet metrics are not connected yet."
   };
 }
 
@@ -118,7 +118,7 @@ export default {
         }
         if (url.pathname === "/api/tokens") {
           const tokens = await discoverTokens();
-          return json({ ok: true, tokens, updatedAt: new Date().toISOString(), source: "DexScreener", note: "Scores are provisional. Unique buyers, smart money and holder growth require a separate on-chain data integration." });
+          return json({ ok: true, tokens, updatedAt: new Date().toISOString(), source: "DexScreener", note: "Discovery is limited to DexScreener latest profile/boost feeds and listed pairs, not every new Pump.fun mint. Scores are provisional; unique buyers, smart money and holder growth require a separate on-chain data integration." });
         }
         if (url.pathname.startsWith("/api/token/")) {
           const address = url.pathname.split("/").pop();
