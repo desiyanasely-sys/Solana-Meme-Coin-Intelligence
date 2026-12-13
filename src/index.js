@@ -402,57 +402,14 @@ async function discoverTokens(env) {
   const statuses = {};
   let feedTokens = [];
   let feedError = null;
-  const feedUrls = [
-    { label: "latest", url: "https://frontend-api-v3.pump.fun/coins/latest" },
-    { label: "active-bonding", url: "https://frontend-api-v3.pump.fun/coins?offset=0&limit=50&sort=created_timestamp&order=DESC&includeNsfw=false&complete=false" },
-    { label: "graduated", url: "https://frontend-api-v3.pump.fun/coins?offset=0&limit=50&sort=created_timestamp&order=DESC&includeNsfw=false&complete=true" }
-  ];
-  try {
-    let rows = [];
-    const feedResults = [];
-    let lastFeedError = null;
-    for (let i = 0; i < feedUrls.length; i++) {
-      try {
-        const feed = feedUrls[i];
-        const candidate = await fetchProviderJson(env, "pump-lifecycle-v2-" + feed.label, feed.url, {
-          ttlSeconds: 30,
-          timeoutMs: 12000,
-          headers: { accept: "application/json", "user-agent": "Mozilla/5.0 (compatible; MemeIntel/1.0)", referer: "https://pump.fun/", origin: "https://pump.fun" }
-        });
-        const payload = candidate.data;
-        const candidateRows = Array.isArray(payload) ? payload : (Array.isArray(payload?.coins) ? payload.coins : (Array.isArray(payload?.data) ? payload.data : []));
-        feedResults.push({ label: feed.label, count: candidateRows.length, cache: candidate.cache });
-        rows.push(...candidateRows.map(coin => ({ ...coin, __feedLabel: feed.label })));
-      } catch (error) {
-        lastFeedError = error.message;
-        feedResults.push({ label: feedUrls[i].label, count: 0, error: error.message });
-      }
-    }
-    const dedupedRows = new Map();
-    for (const coin of rows) {
-      const mint = coin.mint || coin.address || coin.tokenAddress;
-      if (!mint) continue;
-      const previous = dedupedRows.get(mint);
-      dedupedRows.set(mint, previous ? { ...previous, ...coin, complete: Boolean(previous.complete || coin.complete || coin.__feedLabel === "graduated") } : { ...coin, complete: Boolean(coin.complete || coin.__feedLabel === "graduated") });
-    }
-    rows = [...dedupedRows.values()];
-    if (!rows.length) throw new Error(lastFeedError || "Pump.fun latest, bonding and graduated feeds returned zero coins");
-    feedTokens = rows.map(coin => {
-      const address = coin.mint || coin.address || coin.tokenAddress;
-      if (!address || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) return null;
-      const createdRaw = Number(coin.created_timestamp || coin.createdAt || 0);
-      const createdMs = createdRaw ? (createdRaw < 1e12 ? createdRaw * 1000 : createdRaw) : null;
-      const marketCap = Number(coin.usd_market_cap || coin.market_cap || coin.marketCap || 0);
-      const priceUsd = Number(coin.usd_price || coin.price_usd || coin.priceUsd || 0);
-      const bondingCurve = coin.bonding_curve || coin.bondingCurve || null;
-      const pumpSwapPool = coin.pump_swap_pool || coin.pumpSwapPool || null;
-      return { address, name: coin.name || 'Unknown Pump.fun token', symbol: coin.symbol || '—', pairAddress: pumpSwapPool, dexId: 'pump.fun', url: 'https://pump.fun/coin/' + address, priceUsd, marketCap, fdv: marketCap, logo: coin.image_uri || coin.imageUri || null, score: 0, scoreMax: 0, scorePercent: 0, candidate: false, marketAvailable: priceUsd > 0, complete: Boolean(coin.complete), bondingCurve, pumpSwapPool, creator: coin.creator || null, createdAt: createdMs ? new Date(createdMs).toISOString() : null, discoveredBy: 'pump-fun-latest-coins-api', discoverySource: 'pump.fun', discoverySources: ['pump.fun'], metrics: { buyPressure: 0, netBuyPressure: 0, buys5m: 0, sells5m: 0, volume5m: 0, volumeAcceleration: 0, liquidityUsd: 0, change5m: 0, change1h: 0, ageMinutes: createdMs ? Math.max(0, Math.round((Date.now()-createdMs)/60000)) : null, uniqueBuyers: null, smartMoneyWallets: null, holderGrowth: null }, missingMetrics: ['5-minute buy/sell flow', 'Liquidity and volume metrics', 'Unique buyer growth', 'Smart money wallet tracking', 'Holder growth'], dataCoverage: 'Latest coins feed from Pump.fun. Market-flow metrics are not provided by this feed.' };
-    }).filter(Boolean);
-    statuses.pumpFunFeed = { ok: true, count: feedTokens.length, feeds: feedResults };
-  } catch (error) {
-    feedError = error.message;
-    statuses.pumpFunFeed = { ok: false, count: 0, error: feedError };
-  }
+  // Legacy Pump.fun frontend API endpoints currently return HTTP 404.
+  // Disable these dead feeds; token discovery is intentionally on-chain via Helius.
+  statuses.pumpFunFeed = {
+    ok: true,
+    count: 0,
+    mode: "on-chain-only",
+    note: "Legacy frontend feeds disabled; discovery uses verified Pump.fun Create/CreateV2 transactions."
+  };
 
   // Always merge the independent on-chain discovery registry so a temporary
   // Pump.fun feed outage cannot leave the scanner blank.
