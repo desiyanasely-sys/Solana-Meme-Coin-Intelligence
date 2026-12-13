@@ -190,29 +190,38 @@ async function heliusRpc(env, method, params) {
   return payload.result;
 }
 
+function decodeBase58Bytes(value) {
+  const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  let number = 0n;
+  for (const char of String(value || "")) {
+    const digit = alphabet.indexOf(char);
+    if (digit < 0) return [];
+    number = number * 58n + BigInt(digit);
+  }
+  const bytes = [];
+  while (number > 0n) { bytes.unshift(Number(number & 255n)); number >>= 8n; }
+  for (const char of String(value || "")) { if (char !== "1") break; bytes.unshift(0); }
+  return bytes;
+}
 function collectPumpCreateMints(tx) {
   const found = new Set();
-  const logs = tx.meta?.logMessages || [];
-  if (!logs.some(line => /Instruction: Create(?:V2)?/i.test(line))) return [];
-  const createdMints = new Set((tx.meta?.postTokenBalances || []).map(balance => balance.mint).filter(Boolean));
-  if (!createdMints.size) return [];
   const message = tx.transaction?.message || {};
-  const accountKeys = (message.accountKeys || []).map(key => typeof key === "string" ? key : (key?.pubkey?.toString?.() || key?.pubkey));
-  const allInstructions = [
+  const rawKeys = message.accountKeys || [];
+  const accountKeys = rawKeys.map(key => typeof key === "string" ? key : (key?.pubkey?.toString?.() || key?.pubkey));
+  const instructions = [
     ...(message.instructions || []),
     ...((tx.meta?.innerInstructions || []).flatMap(group => group.instructions || []))
   ];
-  for (const instruction of allInstructions) {
+  const createDiscriminators = new Set(["24,30,200,40,5,28,7,119", "214,144,76,236,95,139,49,180"]);
+  const createdMints = new Set((tx.meta?.postTokenBalances || []).map(balance => balance.mint).filter(Boolean));
+  for (const instruction of instructions) {
     const programId = instruction?.programId?.toString?.() || instruction?.programId ||
       (Number.isInteger(instruction?.programIdIndex) ? accountKeys[instruction.programIdIndex] : null);
     if (programId !== PUMP_FUN_PROGRAM_ID) continue;
-    const parsedType = String(instruction.parsed?.type || "");
     const data = String(instruction.data || "");
-    const isCreateInstruction = /create/i.test(parsedType) || data.startsWith("52zoRTfx1nE") || data.startsWith("ctY7UoGVwdd");
-    if (!isCreateInstruction) continue;
-    // Pump.fun Create/CreateV2 IDL: account index 0 is the newly-created mint.
-    // Never scan all instruction accounts; that previously admitted unrelated
-    // token accounts from the same transaction as false token mints.
+    const discriminator = decodeBase58Bytes(data).slice(0, 8).join(",");
+    const parsedType = String(instruction.parsed?.type || "");
+    if (!createDiscriminators.has(discriminator) && !/^create(?:_v2)?$/i.test(parsedType)) continue;
     const rawMint = Array.isArray(instruction.accounts) ? instruction.accounts[0] : null;
     const mint = typeof rawMint === "number" ? accountKeys[rawMint] :
       (typeof rawMint === "string" ? rawMint : (rawMint?.pubkey?.toString?.() || rawMint?.pubkey));
@@ -257,7 +266,7 @@ async function discoverPumpMints(env, statuses) {
     const batch = queue.slice(0, 25);
     const txs = await Promise.all(batch.map(signature =>
       heliusRpc(env, "getTransaction", [signature, {
-        encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 1
+        encoding: "json", commitment: "confirmed", maxSupportedTransactionVersion: 1
       }]).then(tx => ({ signature, tx })).catch(error => ({ signature, error: error.message }))
     ));
 
@@ -516,9 +525,9 @@ export default {
           if (env.HELIUS_API_KEY) {
             try {
               const signatures = await heliusRpc(env, "getSignaturesForAddress", [
-                PUMP_FUN_PROGRAM_ID, { limit: 6, commitment: "confirmed" }
+                PUMP_FUN_PROGRAM_ID, { limit: 30, commitment: "confirmed" }
               ]);
-              const sampleSignatures = (Array.isArray(signatures) ? signatures : []).filter(item => !item.err && item.signature).slice(0, 5);
+              const sampleSignatures = (Array.isArray(signatures) ? signatures : []).filter(item => !item.err && item.signature).slice(0, 20);
               diagnostics.helius.recentSignatures = sampleSignatures.length;
               diagnostics.helius.transactionSamples = [];
               for (const item of sampleSignatures) {
@@ -527,24 +536,25 @@ export default {
                     encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 1
                   }]);
                   const message = tx?.transaction?.message || {};
-                  const accountKeys = (message.accountKeys || []).map(key => typeof key === "string" ? key : (key?.pubkey?.toString?.() || key?.pubkey));
+                  const accountKeys = message.accountKeys || [];
                   const instructions = [...(message.instructions || []), ...((tx?.meta?.innerInstructions || []).flatMap(group => group.instructions || []))];
-                  const createInstructions = instructions.filter(instruction => {
-                    const programId = instruction?.programId?.toString?.() || instruction?.programId ||
-                      (Number.isInteger(instruction?.programIdIndex) ? accountKeys[instruction.programIdIndex] : null);
-                    const parsedType = String(instruction?.parsed?.type || "");
-                    const data = String(instruction?.data || "");
-                    return programId === PUMP_FUN_PROGRAM_ID && (/create/i.test(parsedType) || data.startsWith("52zoRTfx1nE") || data.startsWith("ctY7UoGVwdd"));
+                  const pumpInstructions = instructions.filter(instruction => {
+                    const programId = Number.isInteger(instruction?.programIdIndex) ? accountKeys[instruction.programIdIndex] : (instruction?.programId || null);
+                    return programId === PUMP_FUN_PROGRAM_ID;
+                  });
+                  const createInstructions = pumpInstructions.filter(instruction => {
+                    const discriminator = decodeBase58Bytes(instruction?.data || "").slice(0, 8).join(",");
+                    return ["24,30,200,40,5,28,7,119", "214,144,76,236,95,139,49,180"].includes(discriminator);
                   });
                   diagnostics.helius.transactionSamples.push({
                     signature: item.signature,
                     error: tx?.meta?.err || null,
                     createInstructionCount: createInstructions.length,
-                    createInstructions: createInstructions.slice(0, 2).map(instruction => ({
+                    pumpProgramInstructionCount: pumpInstructions.length,\n                    pumpProgramInstructions: pumpInstructions.slice(0, 4).map(instruction => ({ dataPrefix: String(instruction?.data || "").slice(0, 16), accountIndexes: instruction?.accounts || [] })),\n                    createInstructions: createInstructions.slice(0, 2).map(instruction => ({
                       parsedType: instruction?.parsed?.type || null,
                       programId: instruction?.programId || null,
                       dataPrefix: String(instruction?.data || "").slice(0, 16),
-                      account0: Array.isArray(instruction?.accounts) ? (typeof instruction.accounts[0] === "string" ? instruction.accounts[0] : (instruction.accounts[0]?.pubkey?.toString?.() || instruction.accounts[0]?.pubkey || null)) : null,
+                      account0: Array.isArray(instruction?.accounts) && Number.isInteger(instruction.accounts[0]) ? accountKeys[instruction.accounts[0]] : null,
                       accountCount: instruction?.accounts?.length || 0
                     })),
                     postTokenMints: (tx?.meta?.postTokenBalances || []).map(balance => balance.mint).slice(0, 12),
