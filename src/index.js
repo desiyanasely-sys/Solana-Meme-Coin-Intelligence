@@ -196,21 +196,27 @@ function collectPumpCreateMints(tx) {
   if (!logs.some(line => /Instruction: Create(?:V2)?/i.test(line))) return [];
   const createdMints = new Set((tx.meta?.postTokenBalances || []).map(balance => balance.mint).filter(Boolean));
   if (!createdMints.size) return [];
-  const instructions = [...(tx.transaction?.message?.instructions || []), ...((tx.meta?.innerInstructions || []).flatMap(group => group.instructions || []))];
-  for (const instruction of instructions) {
-    const programId = instruction?.programId?.toString?.() || instruction?.programId;
+  const message = tx.transaction?.message || {};
+  const accountKeys = (message.accountKeys || []).map(key => typeof key === "string" ? key : (key?.pubkey?.toString?.() || key?.pubkey));
+  const allInstructions = [
+    ...(message.instructions || []),
+    ...((tx.meta?.innerInstructions || []).flatMap(group => group.instructions || []))
+  ];
+  for (const instruction of allInstructions) {
+    const programId = instruction?.programId?.toString?.() || instruction?.programId ||
+      (Number.isInteger(instruction?.programIdIndex) ? accountKeys[instruction.programIdIndex] : null);
     if (programId !== PUMP_FUN_PROGRAM_ID) continue;
     const parsedType = String(instruction.parsed?.type || "");
     const data = String(instruction.data || "");
     const isCreateInstruction = /create/i.test(parsedType) || data.startsWith("52zoRTfx1nE") || data.startsWith("ctY7UoGVwdd");
     if (!isCreateInstruction) continue;
-    const info = instruction.parsed?.info || {};
-    const rawAccounts = Array.isArray(instruction.accounts) ? instruction.accounts : [];
-    const instructionAccounts = rawAccounts.map(account => typeof account === "string" ? account : (account?.pubkey?.toString?.() || account?.pubkey)).filter(Boolean);
-    const candidates = [info.mint, info.tokenMint, ...instructionAccounts].filter(Boolean);
-    for (const candidate of candidates) {
-      if (createdMints.has(candidate) && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(candidate)) found.add(candidate);
-    }
+    // Pump.fun Create/CreateV2 IDL: account index 0 is the newly-created mint.
+    // Never scan all instruction accounts; that previously admitted unrelated
+    // token accounts from the same transaction as false token mints.
+    const rawMint = Array.isArray(instruction.accounts) ? instruction.accounts[0] : null;
+    const mint = typeof rawMint === "number" ? accountKeys[rawMint] :
+      (typeof rawMint === "string" ? rawMint : (rawMint?.pubkey?.toString?.() || rawMint?.pubkey));
+    if (mint && createdMints.has(mint) && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) found.add(mint);
   }
   return [...found];
 }
@@ -228,8 +234,8 @@ async function discoverPumpMints(env, statuses) {
   try {
     // Keep a durable cursor and pending signature queue so scans resume where
     // they left off instead of repeatedly inspecting only the newest window.
-    const headCursor = await env.PUMP_STATE.get("pump:head");
-    const pendingStored = await env.PUMP_STATE.get("pump:pending", "json");
+    const headCursor = await env.PUMP_STATE.get("pump:v2:head");
+    const pendingStored = await env.PUMP_STATE.get("pump:v2:pending", "json");
     const pending = Array.isArray(pendingStored) ? pendingStored : [];
     const signatures = await heliusRpc(env, "getSignaturesForAddress", [
       PUMP_FUN_PROGRAM_ID,
@@ -255,7 +261,7 @@ async function discoverPumpMints(env, statuses) {
       }]).then(tx => ({ signature, tx })).catch(error => ({ signature, error: error.message }))
     ));
 
-    const retainedStored = await env.PUMP_STATE.get("pump:retained", "json");
+    const retainedStored = await env.PUMP_STATE.get("pump:v2:retained", "json");
     const retained = new Map((Array.isArray(retainedStored) ? retainedStored : [])
       .filter(item => item?.tokenAddress).map(item => [item.tokenAddress, item]));
     const completed = new Set();
@@ -292,9 +298,9 @@ async function discoverPumpMints(env, statuses) {
       .slice(0, 500);
 
     await Promise.all([
-      env.PUMP_STATE.put("pump:pending", JSON.stringify(remaining)),
-      env.PUMP_STATE.put("pump:retained", JSON.stringify(retainedList)),
-      ...(newestCursor && newestCursor !== headCursor ? [env.PUMP_STATE.put("pump:head", newestCursor)] : [])
+      env.PUMP_STATE.put("pump:v2:pending", JSON.stringify(remaining)),
+      env.PUMP_STATE.put("pump:v2:retained", JSON.stringify(retainedList)),
+      ...(newestCursor && newestCursor !== headCursor ? [env.PUMP_STATE.put("pump:v2:head", newestCursor)] : [])
     ]);
 
     statuses.heliusDiscovery = {
@@ -307,7 +313,7 @@ async function discoverPumpMints(env, statuses) {
       pendingSignatures: remaining.length,
       mintsFoundThisScan: mintsAdded,
       retainedMints: retainedList.length,
-      method: "Resumable Helius Pump.fun signature queue + KV-retained mint registry"
+      method: "V2 clean registry; Pump.fun Create/CreateV2 IDL account[0] mint validation"
     };
     return retainedList.slice(0, 300);
   } catch (error) {
@@ -507,7 +513,7 @@ export default {
               diagnostics.providers[name] = { ok: false, error: error.message };
             }
           }));
-          const retained = env.PUMP_STATE ? await env.PUMP_STATE.get("pump:retained", "json").catch(() => []) : [];
+          const retained = env.PUMP_STATE ? await env.PUMP_STATE.get("pump:v2:retained", "json").catch(() => []) : [];
           diagnostics.helius.retainedMintCount = Array.isArray(retained) ? retained.length : 0;
           diagnostics.helius.retainedMintSample = Array.isArray(retained) ? retained.slice(0, 5).map(item => ({
             mint: item.tokenAddress,
