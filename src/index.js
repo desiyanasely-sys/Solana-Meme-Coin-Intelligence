@@ -445,6 +445,35 @@ async function discoverTokens(env) {
     }
   }
 
+  // Keep newly created Pump.fun mints visible even before a DEX pair exists.
+  // The browser watchlist refresh will promote them once live market data appears.
+  const marketMintSet = new Set(tokens.map(token => token.address));
+  const pendingPumpMints = heliusMints
+    .filter(item => !marketMintSet.has(item.tokenAddress))
+    .map(item => ({
+      address: item.tokenAddress,
+      name: "New Pump.fun token",
+      symbol: "PENDING",
+      pairAddress: null,
+      dexId: "pump.fun",
+      url: `https://pump.fun/coin/${item.tokenAddress}`,
+      priceUsd: 0,
+      marketCap: 0,
+      fdv: 0,
+      logo: null,
+      score: 0,
+      scoreMax: 0,
+      scorePercent: 0,
+      candidate: false,
+      marketAvailable: false,
+      discoveredBy: "helius-pump-program",
+      discoveredAt: new Date().toISOString(),
+      metrics: { buyPressure: 0, netBuyPressure: 0, buys5m: 0, sells5m: 0, volume5m: 0, volumeAcceleration: 0, liquidityUsd: 0, change5m: 0, change1h: 0, ageMinutes: 0, uniqueBuyers: null, smartMoneyWallets: null, holderGrowth: null },
+      missingMetrics: ["DEX pair not available yet"],
+      dataCoverage: "Pump.fun mint detected on-chain; waiting for a tradable market pair."
+    }));
+  tokens.push(...pendingPumpMints);
+
   tokens = await enrichWithHelius(tokens, env, statuses);
   tokens.sort((a,b)=>b.scorePercent-a.scorePercent);
   return { tokens, sourceStatus: statuses };
