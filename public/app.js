@@ -54,6 +54,7 @@ async function loadAccountFromCloud(user) {
       account.autoConfig ||= { amount: 25, maxPositions: 3, maxDaily: 5 };
       account.autoState ||= { enabled: false, lastScanAt: null, lastMessage: "Engine is OFF." };
       account.watchlist ||= [];
+      renderPersistentWatchlist();
       localStorage.setItem(STORE_KEY, JSON.stringify(account));
       renderDashboard(); renderPaper(); renderJournal(); renderSettings(); renderAutoEngine();
       setAuthMessage("Cloud sync active · your saved trading data has been loaded.");
@@ -234,6 +235,7 @@ async function refreshPersistentWatchlist() {
     }));
   }
   saveAccount();
+  renderPersistentWatchlist();
 }
 async function loadTokens() {
   $("connection-label").textContent = "Loading live market data";
@@ -284,6 +286,31 @@ async function loadTokens() {
     $("scanner-tokens").innerHTML = `<tr><td colspan="8" class="empty">${esc(message)} · Retry refresh.</td></tr>`;
     notify("Could not refresh market data");
   }
+}
+function renderPersistentWatchlist() {
+  const rows = $("watchlist-rows");
+  if (!rows) return;
+  const list = account.watchlist || [];
+  const available = list.filter(item => item.marketAvailable !== false && Number(item.priceUsd) > 0);
+  const unavailable = list.length - available.length;
+  $("watchlist-count").textContent = list.length;
+  $("watchlist-summary").textContent = `${available.length} actively monitored · ${unavailable} temporarily unavailable · newest discoveries retained (up to 300)`;
+  rows.innerHTML = list.slice(0,100).map(token => {
+    const m = token.metrics || {};
+    const status = token.marketAvailable === false
+      ? '<span class="tag watch">MARKET UNAVAILABLE</span>'
+      : token.candidate
+        ? '<span class="tag">EARLY CANDIDATE</span>'
+        : '<span class="tag watch">WATCHING</span>';
+    return `<tr>
+      <td><b>${esc(token.symbol || token.name || "TOKEN")}</b><small class="token-sub">${shortAddress(token.address)}</small></td>
+      <td>${money(token.priceUsd || 0)}</td>
+      <td>${Number(m.buyPressure || 0).toFixed(1)}%</td>
+      <td>${money(m.liquidityUsd || 0)}</td>
+      <td>${Number(token.scorePercent || 0)}%</td>
+      <td>${status}</td>
+    </tr>`;
+  }).join("") || '<tr><td colspan="6" class="empty">No retained tokens yet. Refresh the scanner to collect discoveries.</td></tr>';
 }
 function tokenRow(token, scanner = false) {
   const m = token.metrics;
