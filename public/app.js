@@ -216,38 +216,65 @@ async function openProjectDetails(address) {
  activeProjectAddress=address; nav("project");
  $("project-title").textContent=token.name||token.symbol||"Project Details";
  $("project-subtitle").textContent=`${token.symbol||"Token"} · ${shortAddress(address)}`;
- $("project-source").textContent="FETCHING LIVE DETAILS"; $("project-loading").hidden=false;
- $("project-loading").textContent="Loading project market data…"; $("project-content").hidden=true;
+ $("project-source").textContent="LOADING LIVE DETAILS";
+ $("project-loading").hidden=false;
+ $("project-loading").textContent="Loading live pair data. Scanner snapshot is ready as fallback…";
+ $("project-content").hidden=false;
+
+ let pair=null, loadError="";
  try {
   const response=await fetch(`/api/token/${encodeURIComponent(address)}`,{cache:"no-store"});
-  const payload=await response.json(); if(!response.ok)throw new Error(payload.error||`HTTP ${response.status}`);
+  const payload=await response.json();
+  if(!response.ok)throw new Error(payload.error||`HTTP ${response.status}`);
   const pairs=Array.isArray(payload.pairs)?payload.pairs:[];
-  const pair=pairs.filter(p=>p.baseToken?.address===address||p.quoteToken?.address===address).sort((a,b)=>Number(b.liquidity?.usd||0)-Number(a.liquidity?.usd||0))[0]||pairs[0]||null;
-  const base=!pair||pair.baseToken?.address===address, m=token.metrics||{}, tx=pair?.txns?.m5||{};
-  const buys=base?Number(tx.buys??m.buys5m??0):Number(tx.sells??m.buys5m??0);
-  const sells=base?Number(tx.sells??m.sells5m??0):Number(tx.buys??m.sells5m??0);
-  const total=buys+sells, pressure=total?buys/total*100:Number(m.buyPressure||0);
-  const price=Number(token.priceUsd||(base?pair?.priceUsd:pair?.priceNative)||0);
-  $("project-name").textContent=token.name||token.symbol||"Unknown token"; $("project-symbol").textContent=token.symbol||"—";
-  $("project-logo").hidden=!token.logo; if(token.logo){$("project-logo").src=token.logo;$("project-logo").onerror=()=>{$("project-logo").hidden=true;};}
-  $("project-price").textContent=money(price); $("project-marketcap").textContent=money(token.marketCap||pair?.marketCap||pair?.fdv||0);
-  $("project-liquidity").textContent=money(pair?.liquidity?.usd??m.liquidityUsd??0);
-  $("project-score").textContent=`${token.scorePercent??"—"}%`; $("project-score-note").textContent=`${token.score??"—"} / ${token.scoreMax??80} points`;
-  $("project-volume5m").textContent=money(pair?.volume?.m5??m.volume5m??0); $("project-volume1h").textContent=money(pair?.volume?.h1??0);
-  $("project-buys-sells").textContent=`${buys} / ${sells}`; $("project-pressure").textContent=pct(pressure);
-  $("project-pressure").className=pressure>=50?"positive":"negative";
-  $("project-change5m").textContent=pct(pair?.priceChange?.m5??m.change5m??0); $("project-change1h").textContent=pct(pair?.priceChange?.h1??m.change1h??0);
-  $("project-age").textContent=m.ageMinutes==null?"Not available":`${m.ageMinutes} minutes`;
-  $("project-dex").textContent=pair?.dexId||token.dexId||"Not available";
-  $("project-contract").textContent=shortAddress(address); $("project-pair").textContent=shortAddress(pair?.pairAddress||token.pairAddress||"");
-  $("project-authority").textContent=token.onChain?.dataAvailable?(token.onChain.mintAuthority||token.onChain.freezeAuthority?"Authority active — review risk":"No mint/freeze authority reported"):"Data unavailable";
-  const info=pair?.info||{}, websites=Array.isArray(info.websites)?info.websites:[], socials=Array.isArray(info.socials)?info.socials:[];
-  const marketUrl=token.url||pair?.url||(token.pairAddress?`https://dexscreener.com/solana/${token.pairAddress}`:`https://dexscreener.com/solana/${address}`);
-  const links=[...websites.map(x=>({label:x.label||"Website",url:x.url})),...socials.map(x=>({label:x.type||"Social",url:x.url})),{label:"Open market chart",url:marketUrl}].filter(x=>/^https?:\/\//i.test(x.url||""));
-  $("project-links").innerHTML=links.map(x=>`<a class="secondary-btn project-external-link" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.label)}</a>`).join("")||'<span class="token-sub">No official links supplied by provider.</span>';
-  $("project-disclaimer").textContent=token.onChain?.dataAvailable?"On-chain metadata is available. Market data and project links are provider-supplied; verify independently.":"On-chain authority metadata is unavailable for this mint. Verify the contract independently.";
-  $("project-source").textContent=pair?"LIVE PAIR DATA":"SCANNER SNAPSHOT"; $("project-loading").hidden=true; $("project-content").hidden=false;
- } catch(error) { $("project-source").textContent="PARTIAL DATA"; $("project-loading").hidden=false; $("project-loading").textContent=`Could not load pair details: ${error.message}. The scanner snapshot remains available in the scanner.`; }
+  pair=pairs.filter(p=>p.baseToken?.address===address||p.quoteToken?.address===address)
+    .sort((a,b)=>Number(b.liquidity?.usd||0)-Number(a.liquidity?.usd||0))[0]||pairs[0]||null;
+ } catch(error) {
+  loadError=error?.message||"Live pair data unavailable";
+ }
+
+ // Always render the scanner snapshot, even when the live provider is rate-limited.
+ const base=!pair||pair.baseToken?.address===address, m=token.metrics||{}, tx=pair?.txns?.m5||{};
+ const buys=base?Number(tx.buys??m.buys5m??0):Number(tx.sells??m.buys5m??0);
+ const sells=base?Number(tx.sells??m.sells5m??0):Number(tx.buys??m.sells5m??0);
+ const total=buys+sells, pressure=total?buys/total*100:Number(m.buyPressure||0);
+ const price=Number(token.priceUsd||(base?pair?.priceUsd:pair?.priceNative)||0);
+ $("project-name").textContent=token.name||token.symbol||"Unknown token";
+ $("project-symbol").textContent=token.symbol||"—";
+ $("project-logo").hidden=!token.logo;
+ if(token.logo){$("project-logo").src=token.logo;$("project-logo").onerror=()=>{$("project-logo").hidden=true;};}
+ $("project-price").textContent=money(price);
+ $("project-marketcap").textContent=money(token.marketCap||pair?.marketCap||pair?.fdv||0);
+ $("project-liquidity").textContent=money(pair?.liquidity?.usd??m.liquidityUsd??0);
+ $("project-score").textContent=`${token.scorePercent??"—"}%`;
+ $("project-score-note").textContent=`${token.score??"—"} / ${token.scoreMax??80} points`;
+ $("project-volume5m").textContent=money(pair?.volume?.m5??m.volume5m??0);
+ $("project-volume1h").textContent=money(pair?.volume?.h1??0);
+ $("project-buys-sells").textContent=`${buys} / ${sells}`;
+ $("project-pressure").textContent=pct(pressure);
+ $("project-pressure").className=pressure>=50?"positive":"negative";
+ $("project-change5m").textContent=pct(pair?.priceChange?.m5??m.change5m??0);
+ $("project-change1h").textContent=pct(pair?.priceChange?.h1??m.change1h??0);
+ $("project-age").textContent=m.ageMinutes==null?"Not available":`${m.ageMinutes} minutes`;
+ $("project-dex").textContent=pair?.dexId||token.dexId||"Not available";
+ $("project-contract").textContent=shortAddress(address);
+ $("project-pair").textContent=shortAddress(pair?.pairAddress||token.pairAddress||"");
+ $("project-authority").textContent=token.onChain?.dataAvailable
+   ?(token.onChain.mintAuthority||token.onChain.freezeAuthority?"Authority active — review risk":"No mint/freeze authority reported")
+   :"Data unavailable";
+ const info=pair?.info||{}, websites=Array.isArray(info.websites)?info.websites:[], socials=Array.isArray(info.socials)?info.socials:[];
+ const marketUrl=token.url||pair?.url||(token.pairAddress?`https://dexscreener.com/solana/${token.pairAddress}`:`https://dexscreener.com/solana/${address}`);
+ const links=[...websites.map(x=>({label:x.label||"Website",url:x.url})),...socials.map(x=>({label:x.type||"Social",url:x.url})),{label:"Open market chart",url:marketUrl}]
+   .filter(x=>/^https?:\/\//i.test(x.url||""));
+ $("project-links").innerHTML=links.map(x=>`<a class="secondary-btn project-external-link" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.label)}</a>`).join("")
+   ||'<span class="token-sub">No official links supplied by provider.</span>';
+ $("project-disclaimer").textContent=token.onChain?.dataAvailable
+   ?"On-chain metadata is available. Market data and project links are provider-supplied; verify independently."
+   :"On-chain authority metadata is unavailable for this mint. Verify the contract independently.";
+ $("project-source").textContent=pair?"LIVE PAIR DATA":"SCANNER SNAPSHOT";
+ $("project-loading").hidden=!loadError;
+ if(loadError) $("project-loading").textContent=`Live pair data unavailable (${loadError}). Showing the latest scanner snapshot instead; some project details may be incomplete.`;
+ $("project-content").hidden=false;
 }
 document.addEventListener("click",event=>{const el=event.target.closest("[data-project]");if(el){event.preventDefault();openProjectDetails(el.dataset.project);}});
 $("project-copy-contract").addEventListener("click",async()=>{if(!activeProjectAddress)return;try{await navigator.clipboard.writeText(activeProjectAddress);notify("Contract address copied");}catch{notify("Could not copy address on this browser");}});
