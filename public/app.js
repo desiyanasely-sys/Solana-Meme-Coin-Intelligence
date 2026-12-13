@@ -181,8 +181,24 @@ function renderEarlySignals() {
   $("signal-count").textContent = rows.filter(row => row.analysis.signals.some(s => s.name !== "NO CLEAR SIGNAL")).length;
   $("signal-rows").innerHTML = rows.map(({token,analysis}) => {
     const signalTags = analysis.signals.map(s => `<span class="signal-tag ${s.tone}">${s.name}</span>`).join(" ");
-    return `<tr><td><div class="token-cell"><span><b class="token-name">${esc(token.symbol)}</b><small class="token-sub">${shortAddress(token.address)}</small></span></div></td><td data-label="EARLY SIGNAL"><div class="signal-stack">${signalTags}</div></td><td data-label="OBSERVATIONS">${analysis.signals.map(s => esc(s.evidence)).join("<br>")}</td><td data-label="RISK CHECK" class="signal-risk">${esc(analysis.risks)}</td><td class="score">${token.scorePercent}%<small class="token-sub">${token.score}/80 pts</small></td></tr>`;
-  }).join("") || '<tr><td colspan="5" class="empty">No token data available for signal analysis.</td></tr>';
+    const observations = analysis.signals.map(s => esc(s.evidence)).join(" · ");
+    return `<article class="signal-card">
+      <div class="signal-card-head"><div><b class="token-name">${esc(token.name || token.symbol)}</b><small class="token-sub">${esc(token.symbol)} · ${shortAddress(token.address)}</small></div><div class="signal-score-badge">${token.scorePercent}%<small>${token.score}/80 pts</small></div></div>
+      <div class="signal-card-section"><span class="signal-card-label">EARLY SIGNAL</span><div class="signal-stack">${signalTags}</div></div>
+      <div class="signal-card-section"><span class="signal-card-label">OBSERVATIONS</span><p>${observations || "No observation available"}</p></div>
+      <div class="signal-card-section"><span class="signal-card-label">RISK CHECK</span><p class="signal-risk">${esc(analysis.risks)}</p></div>
+      <button class="signal-paper-btn" data-signal-trade="${esc(token.address)}">PAPER TRADE <span>→</span></button>
+    </article>`;
+  }).join("") || '<div class="empty">No token data available for signal analysis.</div>';
+  document.querySelectorAll("[data-signal-trade]").forEach(btn => btn.addEventListener("click", () => {
+    const token = tokens.find(t => t.address === btn.dataset.signalTrade);
+    if (!token) return;
+    $("trade-mint").value = token.address;
+    $("trade-symbol").value = token.symbol;
+    $("trade-price").value = token.priceUsd || "";
+    nav("paper");
+    notify(`Paper trade prepared: ${token.symbol}`);
+  }));
 }
 function filterScanner() {
   const query = ($("token-search")?.value || "").toLowerCase();
