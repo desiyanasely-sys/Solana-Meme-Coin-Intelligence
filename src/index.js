@@ -213,41 +213,59 @@ function decodeBase58Bytes(value) {
   return bytes;
 }
 function collectPumpCreateMints(tx) {
-  const found = new Set();
+  const found = new Map();
   const message = tx.transaction?.message || {};
   const rawKeys = message.accountKeys || [];
   const staticAccountKeys = rawKeys.map(key => typeof key === "string" ? key : (key?.pubkey?.toString?.() || key?.pubkey));
   const loaded = tx.meta?.loadedAddresses || {};
-  const accountKeys = [
-    ...staticAccountKeys,
-    ...(loaded.writable || []),
-    ...(loaded.readonly || [])
-  ];
+  const accountKeys = [...staticAccountKeys, ...(loaded.writable || []), ...(loaded.readonly || [])];
   const instructions = [
     ...(message.instructions || []),
     ...((tx.meta?.innerInstructions || []).flatMap(group => group.instructions || []))
   ];
   const createDiscriminators = new Set(["24,30,200,40,5,28,7,119", "214,144,76,236,95,139,49,180"]);
-  const validMint = value => typeof value === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value);
+  const readBorshString = (bytes, offset) => {
+    if (offset + 4 > bytes.length) return null;
+    const length = bytes[offset] | (bytes[offset+1] << 8) | (bytes[offset+2] << 16) | (bytes[offset+3] << 24);
+    if (length < 0 || length > 10000 || offset + 4 + length > bytes.length) return null;
+    try { return new TextDecoder().decode(new Uint8Array(bytes.slice(offset + 4, offset + 4 + length))); }
+    catch { return null; }
+  };
   for (const instruction of instructions) {
     const programId = instruction?.programId?.toString?.() || instruction?.programId ||
       (Number.isInteger(instruction?.programIdIndex) ? accountKeys[instruction.programIdIndex] : null);
     if (programId !== PUMP_FUN_PROGRAM_ID) continue;
     const data = String(instruction.data || "");
-    const discriminator = decodeBase58Bytes(data).slice(0, 8).join(",");
+    const bytes = decodeBase58Bytes(data);
+    const discriminator = bytes.slice(0, 8).join(",");
     const parsedType = String(instruction.parsed?.type || "");
     if (!createDiscriminators.has(discriminator) && !/^create(?:_v2)?$/i.test(parsedType)) continue;
-    const parsedInfo = instruction.parsed?.info || {};
-    const parsedMint = parsedInfo.mint || parsedInfo.tokenMint || parsedInfo.mintAccount;
     const rawMint = Array.isArray(instruction.accounts) ? instruction.accounts[0] : null;
-    const mint = validMint(parsedMint) ? parsedMint :
-      (typeof rawMint === "number" ? accountKeys[rawMint] :
-      (typeof rawMint === "string" ? rawMint : (rawMint?.pubkey?.toString?.() || rawMint?.pubkey)));
-    if (validMint(mint)) found.add(mint);
+    const mint = typeof rawMint === "number" ? accountKeys[rawMint] :
+      (typeof rawMint === "string" ? rawMint : (rawMint?.pubkey?.toString?.() || rawMint?.pubkey));
+    if (!mint || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) continue;
+    let name = null, symbol = null, uri = null;
+    if (bytes.length > 8) {
+      name = readBorshString(bytes, 8);
+      if (name !== null) {
+        const nameLength = 4 + new TextEncoder().encode(name).length;
+        symbol = readBorshString(bytes, 8 + nameLength);
+        if (symbol !== null) {
+          const symbolLength = 4 + new TextEncoder().encode(symbol).length;
+          uri = readBorshString(bytes, 8 + nameLength + symbolLength);
+        }
+      }
+    }
+    const parsedInfo = instruction.parsed?.info || {};
+    found.set(mint, {
+      tokenAddress: mint,
+      name: parsedInfo.name || name || null,
+      symbol: parsedInfo.symbol || symbol || null,
+      uri: parsedInfo.uri || uri || null
+    });
   }
-  return [...found];
+  return [...found.values()];
 }
-
 async function discoverPumpMints(env, statuses) {
   if (!env.HELIUS_API_KEY) {
     statuses.heliusDiscovery = { ok: false, configured: false, error: "HELIUS_API_KEY missing" };
@@ -308,9 +326,12 @@ async function discoverPumpMints(env, statuses) {
       if (!tx?.meta || tx.meta.err) continue;
       // Do not depend on log text: successful Pump.fun transactions may omit decoded Create logs.
       // Raw instruction discriminators are the authoritative Create/CreateV2 signal.
-      for (const mint of collectPumpCreateMints(tx)) {
+      for (const created of collectPumpCreateMints(tx)) {
+        const mint = created.tokenAddress;
         const previous = retained.get(mint);
         retained.set(mint, {
+          ...previous,
+          ...created,
           tokenAddress: mint,
           chainId: "solana",
           discoveredBy: "helius-pump-program",
@@ -431,9 +452,9 @@ async function discoverTokens(env) {
       const createdMs = createdRaw ? (createdRaw < 1e12 ? createdRaw * 1000 : createdRaw) : null;
       const marketCap = Number(coin.usd_market_cap || coin.usdMarketCap || 0);
       const priceUsd = Number(coin.usd_price || coin.price_usd || coin.priceUsd || 0);
-      mintMap.set(mint, { address: mint, name: coin.name || 'New Pump.fun token', symbol: coin.symbol || 'PENDING', pairAddress: coin.pump_swap_pool || null, dexId: 'pump.fun', url: 'https://pump.fun/coin/' + mint, priceUsd, marketCap, fdv: marketCap, logo: coin.image_uri || null, score: 0, scoreMax: 0, scorePercent: 0, candidate: false, marketAvailable: priceUsd > 0, complete: Boolean(coin.complete), bondingCurve: coin.bonding_curve || null, pumpSwapPool: coin.pump_swap_pool || null, creator: coin.creator || null, createdAt: createdMs ? new Date(createdMs).toISOString() : item.firstSeenAt || null, discoveredBy: 'helius-pump-program', discoverySource: 'pump.fun', discoverySources: ['pump.fun'], metrics: { buyPressure: 0, netBuyPressure: 0, buys5m: 0, sells5m: 0, volume5m: 0, volumeAcceleration: 0, liquidityUsd: 0, change5m: 0, change1h: 0, ageMinutes: createdMs ? Math.max(0, Math.round((Date.now()-createdMs)/60000)) : null, uniqueBuyers: null, smartMoneyWallets: null, holderGrowth: null }, missingMetrics: ['5-minute buy/sell flow and liquidity metrics unavailable'], dataCoverage: 'Mint found from Pump.fun program transactions via Helius; metadata retrieved from Pump.fun.' });
+      mintMap.set(mint, { address: mint, name: coin.name || item.name || 'New Pump.fun token', symbol: coin.symbol || item.symbol || 'PENDING', pairAddress: coin.pump_swap_pool || null, dexId: 'pump.fun', url: 'https://pump.fun/coin/' + mint, priceUsd, marketCap, fdv: marketCap, logo: coin.image_uri || null, metadataUri: item.uri || null, score: 0, scoreMax: 0, scorePercent: 0, candidate: false, marketAvailable: priceUsd > 0, complete: Boolean(coin.complete), bondingCurve: coin.bonding_curve || null, pumpSwapPool: coin.pump_swap_pool || null, creator: coin.creator || null, createdAt: createdMs ? new Date(createdMs).toISOString() : item.firstSeenAt || null, discoveredBy: 'helius-pump-program', discoverySource: 'pump.fun', discoverySources: ['pump.fun'], metrics: { buyPressure: 0, netBuyPressure: 0, buys5m: 0, sells5m: 0, volume5m: 0, volumeAcceleration: 0, liquidityUsd: 0, change5m: 0, change1h: 0, ageMinutes: createdMs ? Math.max(0, Math.round((Date.now()-createdMs)/60000)) : null, uniqueBuyers: null, smartMoneyWallets: null, holderGrowth: null }, missingMetrics: ['5-minute buy/sell flow and liquidity metrics unavailable'], dataCoverage: 'Verified Pump.fun Create instruction; metadata read from transaction and Pump.fun.' });
     } catch (error) {
-      mintMap.set(mint, { address: mint, name: 'New Pump.fun token', symbol: 'PENDING', pairAddress: null, dexId: 'pump.fun', url: 'https://pump.fun/coin/' + mint, priceUsd: 0, marketCap: 0, fdv: 0, logo: null, score: 0, scoreMax: 0, scorePercent: 0, candidate: false, marketAvailable: false, complete: false, bondingCurve: null, pumpSwapPool: null, creator: null, createdAt: item.firstSeenAt || null, discoveredBy: 'helius-pump-program', discoverySource: 'pump.fun', discoverySources: ['pump.fun'], metrics: { buyPressure: 0, netBuyPressure: 0, buys5m: 0, sells5m: 0, volume5m: 0, volumeAcceleration: 0, liquidityUsd: 0, change5m: 0, change1h: 0, ageMinutes: null, uniqueBuyers: null, smartMoneyWallets: null, holderGrowth: null }, missingMetrics: ['Pump.fun metadata temporarily unavailable'], dataCoverage: error.message });
+      mintMap.set(mint, { address: mint, name: item.name || 'New Pump.fun token', symbol: item.symbol || 'PENDING', pairAddress: null, dexId: 'pump.fun', url: 'https://pump.fun/coin/' + mint, priceUsd: 0, marketCap: 0, fdv: 0, logo: null, metadataUri: item.uri || null, score: 0, scoreMax: 0, scorePercent: 0, candidate: false, marketAvailable: false, complete: false, bondingCurve: null, pumpSwapPool: null, creator: null, createdAt: item.firstSeenAt || null, discoveredBy: 'helius-pump-program', discoverySource: 'pump.fun', discoverySources: ['pump.fun'], metrics: { buyPressure: 0, netBuyPressure: 0, buys5m: 0, sells5m: 0, volume5m: 0, volumeAcceleration: 0, liquidityUsd: 0, change5m: 0, change1h: 0, ageMinutes: null, uniqueBuyers: null, smartMoneyWallets: null, holderGrowth: null }, missingMetrics: ['Pump.fun market metrics temporarily unavailable'], dataCoverage: error.message });
     }
   }
   const tokens = [...mintMap.values()].sort((a,b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)).slice(0, 100);
