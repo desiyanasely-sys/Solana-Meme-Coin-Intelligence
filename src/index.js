@@ -668,23 +668,35 @@ export default {
               const result = await heliusRpc(env, "getSignaturesForAddress", [PUMP_FUN_PROGRAM_ID, { limit: 5, commitment: "confirmed" }]);
               const signatures = Array.isArray(result) ? result : [];
               const pending = env.PUMP_STATE ? await env.PUMP_STATE.get("pump:pending", "json") : [];
-              const sampleSignature = Array.isArray(pending) && pending.length ? pending[0] : signatures[0]?.signature;
-              let transaction = { checked: false };
-              if (sampleSignature) {
-                const tx = await heliusRpc(env, "getTransaction", [sampleSignature, { encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 1 }]);
-                const logs = tx?.meta?.logMessages || [];
-                const message = tx?.transaction?.message;
-                const instructions = [...(message?.instructions || []), ...((tx?.meta?.innerInstructions || []).flatMap(group => group.instructions || []))];
-                transaction = {
-                  checked: true,
-                  available: Boolean(tx),
-                  metaAvailable: Boolean(tx?.meta),
-                  failed: Boolean(tx?.meta?.err),
-                  createLog: logs.some(line => /Instruction: Create(?:V2)?/i.test(line)),
-                  pumpProgramInstructions: instructions.filter(instruction => (instruction.programId?.toString?.() || instruction.programId) === PUMP_FUN_PROGRAM_ID).length,
-                  extractedMintCount: tx ? collectPumpCreateMints(tx).length : 0
-                };
+              const samples = Array.isArray(pending) ? pending.slice(0, 12) : signatures.slice(0, 12).map(item => item.signature);
+              const inspected = [];
+              for (const signature of samples) {
+                try {
+                  const tx = await heliusRpc(env, "getTransaction", [signature, { encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 1 }]);
+                  const logs = tx?.meta?.logMessages || [];
+                  const message = tx?.transaction?.message;
+                  const instructions = [...(message?.instructions || []), ...((tx?.meta?.innerInstructions || []).flatMap(group => group.instructions || []))];
+                  const pumpInstructions = instructions.filter(instruction => (instruction.programId?.toString?.() || instruction.programId) === PUMP_FUN_PROGRAM_ID);
+                  const createLogs = logs.filter(line => /Instruction: Create(?:V2)?/i.test(line));
+                  const mints = tx ? collectPumpCreateMints(tx) : [];
+                  inspected.push({
+                    signature,
+                    available: Boolean(tx),
+                    failed: Boolean(tx?.meta?.err),
+                    createLogs: createLogs.slice(0, 3),
+                    pumpInstructionCount: pumpInstructions.length,
+                    pumpInstructionTypes: pumpInstructions.map(instruction => instruction.parsed?.type || instruction.data?.slice?.(0, 12) || "unparsed").slice(0, 5),
+                    extractedMintCount: mints.length,
+                    mintSamples: mints.slice(0, 3),
+                    logSamples: logs.filter(line => /Program log: Instruction:|Program data:/i.test(line)).slice(0, 6)
+                  });
+                  if (createLogs.length || mints.length) break;
+                } catch (error) {
+                  inspected.push({ signature, error: error.message });
+                }
               }
+              const createMatch = inspected.find(item => item.createLogs?.length || item.extractedMintCount > 0);
+              const transaction = { inspectedCount: inspected.length, createMatch: createMatch || null, samples: inspected.slice(0, 4) };
               return { signatures: signatures.length, pendingSignatures: Array.isArray(pending) ? pending.length : 0, transaction };
             }],
             ["dexScreener", async () => {
