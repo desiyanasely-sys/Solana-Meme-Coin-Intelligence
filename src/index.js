@@ -159,9 +159,40 @@ export default {
           return json({ ok: true, app: "Solana Meme Coin Intelligence", version: "0.2.0", provider: "DexScreener" });
         }
         if (url.pathname === "/api/tokens") {
+          // Share one short-lived result across page refreshes to avoid repeatedly
+          // hitting DexScreener's discovery endpoints and triggering HTTP 429.
+          const cache = caches.default;
+          const cacheKey = new Request(`${url.origin}/__cache/api-tokens-v1`);
+          const cached = await cache.match(cacheKey);
+          if (cached) {
+            const headers = new Headers(cached.headers);
+            headers.set("x-scanner-cache", "HIT");
+            return new Response(cached.body, { status: cached.status, headers });
+          }
+
           const result = await discoverTokens();
           const allFailed = Object.values(result.sourceStatus).every(s => !s.ok);
-          return json({ ok: !allFailed, tokens: result.tokens, sourceStatus: result.sourceStatus, updatedAt: new Date().toISOString(), source: "DexScreener", note: "Uses DexScreener profiles, boosts, community takeovers and pair-search fallback. This is not a complete Pump.fun bonding-curve mint stream. Unique buyers, smart money and holder growth are not yet verified." }, allFailed ? 502 : 200);
+          const payload = {
+            ok: !allFailed,
+            tokens: result.tokens,
+            sourceStatus: result.sourceStatus,
+            updatedAt: new Date().toISOString(),
+            source: "DexScreener",
+            note: "Uses DexScreener profiles, boosts, community takeovers and pair-search fallback. This is not a complete Pump.fun bonding-curve mint stream. Unique buyers, smart money and holder growth are not yet verified."
+          };
+          const response = new Response(JSON.stringify(payload), {
+            status: allFailed ? 502 : 200,
+            headers: {
+              ...JSON_HEADERS,
+              "cache-control": "public, max-age=60",
+              "x-scanner-cache": "MISS"
+            }
+          });
+          // Cache successful token results only. Never cache an all-provider failure.
+          if (!allFailed && result.tokens.length) {
+            await cache.put(cacheKey, response.clone());
+          }
+          return response;
         }
         if (url.pathname.startsWith("/api/token/")) {
           const address = url.pathname.split("/").pop();
