@@ -222,6 +222,13 @@ function collectPumpCreateMints(tx) {
   ];
   const createDiscriminators = new Set(["24,30,200,40,5,28,7,119", "214,144,76,236,95,139,49,180"]);
   const createdMints = new Set((tx.meta?.postTokenBalances || []).map(balance => balance.mint).filter(Boolean));
+  // Fallback: Helius signatures are fetched for the Pump.fun program address.
+  // Some json transaction encodings do not expose a resolvable programIdIndex,
+  // but postTokenBalances still contains the actual Pump.fun mint addresses.
+  // Only accept canonical Pump.fun mint suffixes from those program transactions.
+  for (const mint of createdMints) {
+    if (typeof mint === "string" && mint.endsWith("pump") && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) found.add(mint);
+  }
   for (const instruction of instructions) {
     const programId = instruction?.programId?.toString?.() || instruction?.programId ||
       (Number.isInteger(instruction?.programIdIndex) ? accountKeys[instruction.programIdIndex] : null);
@@ -575,6 +582,7 @@ export default {
                       accountCount: instruction?.accounts?.length || 0
                     })),
                     postTokenMints: (tx?.meta?.postTokenBalances || []).map(balance => balance.mint).slice(0, 12),
+                    pumpMintCandidates: (tx?.meta?.postTokenBalances || []).map(balance => balance.mint).filter(mint => typeof mint === "string" && mint.endsWith("pump")).slice(0, 12),
                     logSamples: (tx?.meta?.logMessages || []).filter(line => /Instruction: (Create|CreateV2|Migrate|MigrateToAmm)/i.test(line)).slice(0, 8)
                   });
                 } catch (error) {
