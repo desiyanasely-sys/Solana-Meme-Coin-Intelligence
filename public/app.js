@@ -23,7 +23,7 @@ function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;"
 function nav(page) {
   document.querySelectorAll(".page").forEach(el => el.classList.toggle("active", el.id === `page-${page}`));
   document.querySelectorAll(".nav-item").forEach(el => el.classList.toggle("active", el.dataset.page === page));
-  const titles = { dashboard:"Dashboard", scanner:"Early Scanner", signals:"Early Signal Intelligence", paper:"Paper Trading", journal:"Trading Journal", settings:"Settings" };
+  const titles = { dashboard:"Dashboard", scanner:"Early Scanner", project:"Project Details", signals:"Early Signal Intelligence", paper:"Paper Trading", journal:"Trading Journal", settings:"Settings" };
   $("page-title").textContent = titles[page] || "Dashboard";
   if (page === "signals") renderEarlySignals();
   if (page === "paper") renderPaper();
@@ -114,7 +114,7 @@ function tokenRow(token, scanner = false) {
   const status = token.candidate ? '<span class="tag">EARLY CANDIDATE*</span>' : '<span class="tag watch">WATCH</span>';
   const action = `<button class="small-btn" data-trade="${esc(token.address)}">Paper BUY</button>`;
   if (!scanner) return `<tr><td data-label="TOKEN"><div class="token-cell"><span class="token-avatar">${logo}</span><span><b class="token-name">${esc(token.symbol)}</b><small class="token-sub">${esc(token.name)}</small></span></div></td><td>${money(token.priceUsd)}</td><td class="${m.buyPressure >= 0 ? "positive" : "negative"}">${pct(m.buyPressure)}</td><td>${money(m.liquidityUsd)}</td><td data-label="SCANNER SCORE" class="score">${token.scorePercent}%</td><td>${status}</td></tr>`;
-  return `<tr><td><div class="token-cell"><span class="token-avatar">${logo}</span><span><b class="token-name">${esc(token.symbol)}</b><small class="token-sub" title="${esc(token.address)}">${shortAddress(token.address)}</small></span></div></td><td>${money(token.priceUsd)}</td><td>${m.buys5m} / ${m.sells5m}<small class="token-sub">${pct(m.buyPressure)} buy pressure</small></td><td>${money(m.volume5m)}</td><td>${money(m.liquidityUsd)}</td><td>${m.ageMinutes == null ? "—" : m.ageMinutes + "m"}</td><td class="score">${token.scorePercent}%<small class="token-sub">${token.score}/80 pts</small></td><td>${action}</td></tr>`;
+  return `<tr><td><div class="token-cell"><span class="token-avatar">${logo}</span><span><button class="project-link" data-project="${esc(token.address)}">${esc(token.symbol)}</button><small class="token-sub" title="${esc(token.address)}">${shortAddress(token.address)}</small></span></div></td><td>${money(token.priceUsd)}</td><td>${m.buys5m} / ${m.sells5m}<small class="token-sub">${pct(m.buyPressure)} buy pressure</small></td><td>${money(m.volume5m)}</td><td>${money(m.liquidityUsd)}</td><td>${m.ageMinutes == null ? "—" : m.ageMinutes + "m"}</td><td class="score">${token.scorePercent}%<small class="token-sub">${token.score}/80 pts</small></td><td>${action}</td></tr>`;
 }
 function renderTokenTables() {
   filterScanner();
@@ -180,7 +180,7 @@ function renderEarlySignals() {
     const signalTags = analysis.signals.map(s => `<span class="signal-tag ${s.tone}">${s.name}</span>`).join(" ");
     const observations = analysis.signals.map(s => esc(s.evidence)).join(" · ");
     return `<article class="signal-card">
-      <div class="signal-card-head"><div><b class="token-name">${esc(token.name || token.symbol)}</b><small class="token-sub">${esc(token.symbol)} · ${shortAddress(token.address)}</small></div><div class="signal-score-badge">${token.scorePercent}%<small>${token.score}/80 pts</small></div></div>
+      <div class="signal-card-head"><div><button class="project-link signal-project-link" data-project="${esc(token.address)}">${esc(token.name || token.symbol)}</button><small class="token-sub">${esc(token.symbol)} · ${shortAddress(token.address)}</small></div><div class="signal-score-badge">${token.scorePercent}%<small>${token.score}/80 pts</small></div></div>
       <div class="signal-card-section"><span class="signal-card-label">EARLY SIGNAL</span><div class="signal-stack">${signalTags}</div></div>
       <div class="signal-card-section"><span class="signal-card-label">OBSERVATIONS</span><p>${observations || "No observation available"}</p></div>
       <div class="signal-card-section"><span class="signal-card-label">RISK CHECK</span><p class="signal-risk">${esc(analysis.risks)}</p></div>
@@ -209,6 +209,49 @@ function filterScanner() {
     $("trade-mint").value = token.address; $("trade-symbol").value = token.symbol; $("trade-price").value = token.priceUsd || ""; nav("paper");
   }));
 }
+
+let activeProjectAddress = "";
+async function openProjectDetails(address) {
+ const token=tokens.find(t=>t.address===address); if(!token)return;
+ activeProjectAddress=address; nav("project");
+ $("project-title").textContent=token.name||token.symbol||"Project Details";
+ $("project-subtitle").textContent=`${token.symbol||"Token"} · ${shortAddress(address)}`;
+ $("project-source").textContent="FETCHING LIVE DETAILS"; $("project-loading").hidden=false;
+ $("project-loading").textContent="Loading project market data…"; $("project-content").hidden=true;
+ try {
+  const response=await fetch(`/api/token/${encodeURIComponent(address)}`,{cache:"no-store"});
+  const payload=await response.json(); if(!response.ok)throw new Error(payload.error||`HTTP ${response.status}`);
+  const pairs=Array.isArray(payload.pairs)?payload.pairs:[];
+  const pair=pairs.filter(p=>p.baseToken?.address===address||p.quoteToken?.address===address).sort((a,b)=>Number(b.liquidity?.usd||0)-Number(a.liquidity?.usd||0))[0]||pairs[0]||null;
+  const base=!pair||pair.baseToken?.address===address, m=token.metrics||{}, tx=pair?.txns?.m5||{};
+  const buys=base?Number(tx.buys??m.buys5m??0):Number(tx.sells??m.buys5m??0);
+  const sells=base?Number(tx.sells??m.sells5m??0):Number(tx.buys??m.sells5m??0);
+  const total=buys+sells, pressure=total?buys/total*100:Number(m.buyPressure||0);
+  const price=Number(token.priceUsd||(base?pair?.priceUsd:pair?.priceNative)||0);
+  $("project-name").textContent=token.name||token.symbol||"Unknown token"; $("project-symbol").textContent=token.symbol||"—";
+  $("project-logo").hidden=!token.logo; if(token.logo){$("project-logo").src=token.logo;$("project-logo").onerror=()=>{$("project-logo").hidden=true;};}
+  $("project-price").textContent=money(price); $("project-marketcap").textContent=money(token.marketCap||pair?.marketCap||pair?.fdv||0);
+  $("project-liquidity").textContent=money(pair?.liquidity?.usd??m.liquidityUsd??0);
+  $("project-score").textContent=`${token.scorePercent??"—"}%`; $("project-score-note").textContent=`${token.score??"—"} / ${token.scoreMax??80} points`;
+  $("project-volume5m").textContent=money(pair?.volume?.m5??m.volume5m??0); $("project-volume1h").textContent=money(pair?.volume?.h1??0);
+  $("project-buys-sells").textContent=`${buys} / ${sells}`; $("project-pressure").textContent=pct(pressure);
+  $("project-pressure").className=pressure>=50?"positive":"negative";
+  $("project-change5m").textContent=pct(pair?.priceChange?.m5??m.change5m??0); $("project-change1h").textContent=pct(pair?.priceChange?.h1??m.change1h??0);
+  $("project-age").textContent=m.ageMinutes==null?"Not available":`${m.ageMinutes} minutes`;
+  $("project-dex").textContent=pair?.dexId||token.dexId||"Not available";
+  $("project-contract").textContent=shortAddress(address); $("project-pair").textContent=shortAddress(pair?.pairAddress||token.pairAddress||"");
+  $("project-authority").textContent=token.onChain?.dataAvailable?(token.onChain.mintAuthority||token.onChain.freezeAuthority?"Authority active — review risk":"No mint/freeze authority reported"):"Data unavailable";
+  const info=pair?.info||{}, websites=Array.isArray(info.websites)?info.websites:[], socials=Array.isArray(info.socials)?info.socials:[];
+  const marketUrl=token.url||pair?.url||(token.pairAddress?`https://dexscreener.com/solana/${token.pairAddress}`:`https://dexscreener.com/solana/${address}`);
+  const links=[...websites.map(x=>({label:x.label||"Website",url:x.url})),...socials.map(x=>({label:x.type||"Social",url:x.url})),{label:"Open market chart",url:marketUrl}].filter(x=>/^https?:\/\//i.test(x.url||""));
+  $("project-links").innerHTML=links.map(x=>`<a class="secondary-btn project-external-link" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.label)}</a>`).join("")||'<span class="token-sub">No official links supplied by provider.</span>';
+  $("project-disclaimer").textContent=token.onChain?.dataAvailable?"On-chain metadata is available. Market data and project links are provider-supplied; verify independently.":"On-chain authority metadata is unavailable for this mint. Verify the contract independently.";
+  $("project-source").textContent=pair?"LIVE PAIR DATA":"SCANNER SNAPSHOT"; $("project-loading").hidden=true; $("project-content").hidden=false;
+ } catch(error) { $("project-source").textContent="PARTIAL DATA"; $("project-loading").hidden=false; $("project-loading").textContent=`Could not load pair details: ${error.message}. The scanner snapshot remains available in the scanner.`; }
+}
+document.addEventListener("click",event=>{const el=event.target.closest("[data-project]");if(el){event.preventDefault();openProjectDetails(el.dataset.project);}});
+$("project-copy-contract").addEventListener("click",async()=>{if(!activeProjectAddress)return;try{await navigator.clipboard.writeText(activeProjectAddress);notify("Contract address copied");}catch{notify("Could not copy address on this browser");}});
+
 function positionValue(pos) { const t = tokens.find(x => x.address === pos.mint); return t?.priceUsd || pos.lastPrice || pos.avgPrice; }
 function positionPnl(pos) { const price = positionValue(pos); return (price - pos.avgPrice) * pos.quantity - pos.entryFees; }
 function totalEquity() { return account.cash + account.positions.reduce((sum,p) => sum + positionValue(p) * p.quantity, 0); }
@@ -237,7 +280,7 @@ function renderDashboard() {
   const topSell = [...tokens].sort((x,y) => Number(x.metrics?.buyPressure || 0) - Number(y.metrics?.buyPressure || 0)).slice(0,4);
   const activityList = (list,side) => list.map(t => {
     const p = Number(t.metrics?.buyPressure || 0), value = side === "buy" ? p : 100-p;
-    return `<div class="dash-token-row"><div><b>${esc(t.symbol || t.name)}</b><small>${esc(t.name || "")}</small></div><strong class="${side === "buy" ? "positive" : "negative"}">${pct(value)}</strong></div>`;
+    return `<div class="dash-token-row"><div><button class="project-link" data-project="${esc(t.address)}">${esc(t.symbol || t.name)}</button><small>${esc(t.name || "")}</small></div><strong class="${side === "buy" ? "positive" : "negative"}">${pct(value)}</strong></div>`;
   }).join("") || '<div class="empty">No tracked pairs available.</div>';
   $("dash-top-buy").innerHTML = activityList(topBuy,"buy");
   $("dash-top-sell").innerHTML = activityList(topSell,"sell");
