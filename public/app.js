@@ -236,14 +236,13 @@ async function refreshPersistentWatchlist() {
           return;
         }
         const data = await response.json();
-        if (!data?.token?.priceUsd || !(data.token.priceUsd > 0)) {
-          item.marketAvailable = false;
-          item.lastRefreshError = data?.error || "USD price unavailable";
+        if (!data?.token) {
+          item.lastRefreshError = data?.error || "Pump.fun metadata unavailable";
           item.lastRefreshAttemptAt = new Date().toISOString();
           return;
         }
         const index = account.watchlist.findIndex(x => x.address === item.address);
-        if (index >= 0) account.watchlist[index] = { ...item, ...data.token, firstSeenAt: item.firstSeenAt, lastSeenAt: item.lastSeenAt, lastMarketUpdateAt: data.updatedAt, marketAvailable: true };
+        if (index >= 0) account.watchlist[index] = { ...item, ...data.token, firstSeenAt: item.firstSeenAt, lastSeenAt: item.lastSeenAt, lastMarketUpdateAt: data.updatedAt, marketAvailable: Boolean(data.token.marketAvailable), lastRefreshError: "" };
       } catch (error) {
         item.marketAvailable = false;
         item.lastRefreshError = error?.message || "Network refresh failed";
@@ -309,26 +308,14 @@ function renderPersistentWatchlist() {
   const rows = $("watchlist-rows");
   if (!rows) return;
   const list = account.watchlist || [];
-  const available = list.filter(item => item.marketAvailable !== false && Number(item.priceUsd) > 0);
+  const available = list.filter(item => item.name && item.name !== "New Pump.fun token");
   const unavailable = list.length - available.length;
   $("watchlist-count").textContent = list.length;
-  const lastUpdated = available.map(item => item.lastMarketUpdateAt).filter(Boolean).sort().pop();
-  $("watchlist-summary").textContent = `${available.length} actively monitored · ${unavailable} temporarily unavailable · newest discoveries retained (up to 300)${lastUpdated ? " · Last market update: " + new Date(lastUpdated).toLocaleTimeString() : ""}`;
+  const lastUpdated = list.map(item => item.lastMarketUpdateAt).filter(Boolean).sort().pop();
+  $("watchlist-summary").textContent = `${available.length} Pump.fun metadata loaded · ${unavailable} pending metadata · newest discoveries retained (up to 300)${lastUpdated ? " · Last check: " + new Date(lastUpdated).toLocaleTimeString() : ""}`;
   rows.innerHTML = list.slice(0,100).map(token => {
-    const m = token.metrics || {};
-    const status = token.marketAvailable === false
-      ? `<span class="tag watch" title="${esc(token.lastRefreshError || "Market data unavailable")}">UNAVAILABLE · ${esc((token.lastRefreshError || "No market data").slice(0,48))}</span>`
-      : token.candidate
-        ? '<span class="tag">EARLY CANDIDATE</span>'
-        : '<span class="tag watch">WATCHING</span>';
-    return `<tr>
-      <td><b>${esc(token.symbol || token.name || "TOKEN")}</b><small class="token-sub">${shortAddress(token.address)}</small></td>
-      <td>${money(token.priceUsd || 0)}</td>
-      <td>${Number(m.buyPressure || 0).toFixed(1)}%</td>
-      <td>${money(m.liquidityUsd || 0)}</td>
-      <td>${Number(token.scorePercent || 0)}%</td>
-      <td>${status}</td>
-    </tr>`;
+    const status = token.complete ? '<span class="tag">GRADUATED</span>' : token.bondingCurve ? '<span class="tag watch">BONDING CURVE</span>' : '<span class="tag watch">PENDING</span>';
+    return `<tr><td><b>${esc(token.symbol || token.name || "TOKEN")}</b><small class="token-sub">${shortAddress(token.address)}</small></td><td>${money(token.marketCap || 0)}</td><td>${status}</td><td>${token.createdAt ? new Date(token.createdAt).toLocaleString() : "—"}</td><td>${shortAddress(token.creator || "")}</td><td>${token.lastRefreshError ? esc(token.lastRefreshError) : "PUMP.FUN"}</td></tr>`;
   }).join("") || '<tr><td colspan="6" class="empty">No retained tokens yet. Refresh the scanner to collect discoveries.</td></tr>';
 }
 function tokenRow(token, scanner = false) {
