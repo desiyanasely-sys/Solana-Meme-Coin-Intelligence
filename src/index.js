@@ -191,38 +191,101 @@ async function discoverPumpMints(env, statuses) {
     statuses.heliusDiscovery = { ok: false, configured: false, error: "HELIUS_API_KEY missing" };
     return [];
   }
+  if (!env.PUMP_STATE) {
+    statuses.heliusDiscovery = { ok: false, configured: false, error: "PUMP_STATE KV binding missing" };
+    return [];
+  }
+
   try {
-    // Inspect a wider recent transaction window while keeping RPC use bounded.
-    const signatures = await heliusRpc(env, "getSignaturesForAddress", [PUMP_FUN_PROGRAM_ID, { limit: 100, commitment: "confirmed" }]);
-    const recent = (signatures || []).filter(item => !item.err).slice(0, 40);
-    const txs = await Promise.all(recent.map(item =>
-      heliusRpc(env, "getTransaction", [item.signature, { encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 0 }])
-        .then(tx => ({ signature: item.signature, tx }))
-        .catch(error => ({ signature: item.signature, error: error.message }))
+    // Keep a durable cursor and pending signature queue so scans resume where
+    // they left off instead of repeatedly inspecting only the newest window.
+    const headCursor = await env.PUMP_STATE.get("pump:head");
+    const pendingStored = await env.PUMP_STATE.get("pump:pending", "json");
+    const pending = Array.isArray(pendingStored) ? pendingStored : [];
+    const signatures = await heliusRpc(env, "getSignaturesForAddress", [
+      PUMP_FUN_PROGRAM_ID,
+      { limit: 100, commitment: "confirmed", ...(headCursor ? { until: headCursor } : {}) }
+    ]);
+    const validSignatures = (Array.isArray(signatures) ? signatures : []).filter(item => !item.err && item.signature);
+    const newestCursor = validSignatures[0]?.signature || headCursor || null;
+
+    // RPC returns newest-first; append oldest-first so queued work is drained
+    // in chain order while newly discovered signatures wait behind it.
+    const queued = [...pending, ...validSignatures.slice().reverse().map(item => item.signature)];
+    const seen = new Set();
+    const queue = queued.filter(signature => {
+      if (seen.has(signature)) return false;
+      seen.add(signature);
+      return true;
+    }).slice(-1000);
+
+    const batch = queue.slice(0, 25);
+    const txs = await Promise.all(batch.map(signature =>
+      heliusRpc(env, "getTransaction", [signature, {
+        encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 0
+      }]).then(tx => ({ signature, tx })).catch(error => ({ signature, error: error.message }))
     ));
-    const mints = new Map();
-    for (const { signature, tx } of txs) {
+
+    const retainedStored = await env.PUMP_STATE.get("pump:retained", "json");
+    const retained = new Map((Array.isArray(retainedStored) ? retainedStored : [])
+      .filter(item => item?.tokenAddress).map(item => [item.tokenAddress, item]));
+    const completed = new Set();
+    let transactionErrors = 0;
+    let mintsAdded = 0;
+
+    for (const result of txs) {
+      if (result.error) {
+        transactionErrors++;
+        continue; // retry transient failures on the next scan
+      }
+      completed.add(result.signature);
+      const tx = result.tx;
       if (!tx?.meta || tx.meta.err) continue;
       const logs = tx.meta.logMessages || [];
       if (!logs.some(line => /Instruction: Create(?:V2)?/i.test(line))) continue;
       for (const mint of collectPumpCreateMints(tx)) {
-        mints.set(mint, { tokenAddress: mint, chainId: "solana", discoveredBy: "helius-pump-program", signature });
+        const previous = retained.get(mint);
+        retained.set(mint, {
+          tokenAddress: mint,
+          chainId: "solana",
+          discoveredBy: "helius-pump-program",
+          signature: result.signature,
+          firstSeenAt: previous?.firstSeenAt || new Date().toISOString(),
+          lastSeenAt: new Date().toISOString()
+        });
+        if (!previous) mintsAdded++;
       }
     }
-    const found = [...mints.values()].slice(0, 40);
+
+    const remaining = queue.filter(signature => !completed.has(signature));
+    const retainedList = [...retained.values()]
+      .sort((a, b) => new Date(b.lastSeenAt || b.firstSeenAt || 0) - new Date(a.lastSeenAt || a.firstSeenAt || 0))
+      .slice(0, 500);
+
+    await Promise.all([
+      env.PUMP_STATE.put("pump:pending", JSON.stringify(remaining)),
+      env.PUMP_STATE.put("pump:retained", JSON.stringify(retainedList)),
+      ...(newestCursor && newestCursor !== headCursor ? [env.PUMP_STATE.put("pump:head", newestCursor)] : [])
+    ]);
+
     statuses.heliusDiscovery = {
-      ok: true, signaturesFetched: Array.isArray(signatures) ? signatures.length : 0,
-      signaturesChecked: recent.length, transactionsRead: txs.filter(x => x.tx).length,
-      transactionErrors: txs.filter(x => x.error).length, mintsFound: found.length,
-      method: "Pump.fun Create/CreateV2 instruction accounts + token balance fallback"
+      ok: true,
+      signaturesFetched: validSignatures.length,
+      signaturesQueued: queue.length,
+      signaturesChecked: batch.length,
+      transactionsRead: txs.filter(item => item.tx).length,
+      transactionErrors,
+      pendingSignatures: remaining.length,
+      mintsFoundThisScan: mintsAdded,
+      retainedMints: retainedList.length,
+      method: "Resumable Helius Pump.fun signature queue + KV-retained mint registry"
     };
-    return found;
+    return retainedList.slice(0, 300);
   } catch (error) {
     statuses.heliusDiscovery = { ok: false, error: error.message };
     return [];
   }
 }
-
 async function fetchGeckoPoolsForMints(mints, statuses) {
   const selected = mints.slice(0, 8);
   const results = await Promise.all(selected.map(async mint => {
