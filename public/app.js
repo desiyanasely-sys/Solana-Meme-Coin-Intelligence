@@ -530,6 +530,22 @@ function renderPaper() {
   document.querySelectorAll("[data-sell]").forEach(btn => btn.addEventListener("click", () => closePosition(btn.dataset.mint, Number(btn.dataset.sell))));
   renderDashboard();
 }
+async function sendAutoTradeTelegram(trade) {
+  try {
+    const response = await fetch("/api/telegram/trade", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(trade)
+    });
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      console.warn("Telegram trade notification failed:", result.error || response.status);
+    }
+  } catch (error) {
+    console.warn("Telegram trade notification failed:", error.message);
+  }
+}
+
 function openPosition(options = {}) {
   const mint = String(options.mint ?? $("trade-mint").value).trim();
   const symbol = String(options.symbol ?? $("trade-symbol").value).trim().toUpperCase() || "TOKEN";
@@ -561,6 +577,7 @@ function openPosition(options = {}) {
   account.cash -= total;
   account.trades.unshift({ time: new Date().toISOString(), type: "BUY", mint, symbol, price: fillPrice, quantity, fee, realized: 0, amount, auto: options.auto === true, source: options.auto ? "AUTO ENGINE" : "MANUAL" });
   saveAccount(); renderPaper(); renderJournal(); renderDashboard();
+  if (options.auto) sendAutoTradeTelegram({ type: "BUY", mint, symbol, price: fillPrice, amount });
   if (!options.auto) notify(`Paper BUY recorded: ${symbol}`);
 }
 function renderAutoEngine() {
@@ -680,6 +697,7 @@ function closePosition(mint, percentToSell, autoReason = "") {
   account.trades.unshift({ time: new Date().toISOString(), type: "SELL", mint, symbol: pos.symbol, price: fillPrice, quantity, fee, realized, amount: gross, auto: pos.autoManaged === true, source: pos.autoManaged ? "AUTO ENGINE" : "MANUAL" });
   if (pos.quantity <= 1e-12) account.positions.splice(index, 1);
   saveAccount(); renderPaper(); renderJournal(); renderDashboard();
+  if (pos.autoManaged && autoReason) sendAutoTradeTelegram({ type: "SELL", mint, symbol: pos.symbol, price: fillPrice, amount: gross, realized });
   notify(autoReason ? `Auto ${autoReason}: ${pos.symbol} · P&L ${money(realized)}` : `Paper SELL recorded: ${pos.symbol} · P&L ${money(realized)}`);
 }
 function renderJournal() {
