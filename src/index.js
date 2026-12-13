@@ -423,43 +423,12 @@ export default {
             providers: {}
           };
           const checks = [
-            ["helius", async () => {
-              if (!env.HELIUS_API_KEY) throw new Error("HELIUS_API_KEY missing in Worker environment");
-              const result = await heliusRpc(env, "getSignaturesForAddress", [PUMP_FUN_PROGRAM_ID, { limit: 5, commitment: "confirmed" }]);
-              const signatures = Array.isArray(result) ? result : [];
-              const pending = env.PUMP_STATE ? await env.PUMP_STATE.get("pump:pending", "json") : [];
-              const samples = Array.isArray(pending) ? pending.slice(0, 12) : signatures.slice(0, 12).map(item => item.signature);
-              const inspected = [];
-              for (const signature of samples) {
-                try {
-                  const tx = await heliusRpc(env, "getTransaction", [signature, { encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 1 }]);
-                  const logs = tx?.meta?.logMessages || [];
-                  const message = tx?.transaction?.message;
-                  const instructions = [...(message?.instructions || []), ...((tx?.meta?.innerInstructions || []).flatMap(group => group.instructions || []))];
-                  const pumpInstructions = instructions.filter(instruction => (instruction.programId?.toString?.() || instruction.programId) === PUMP_FUN_PROGRAM_ID);
-                  const createLogs = logs.filter(line => /Instruction: Create(?:V2)?/i.test(line));
-                  const mints = tx ? collectPumpCreateMints(tx) : [];
-                  inspected.push({
-                    signature,
-                    available: Boolean(tx),
-                    failed: Boolean(tx?.meta?.err),
-                    createLogs: createLogs.slice(0, 3),
-                    pumpInstructionCount: pumpInstructions.length,
-                    pumpInstructionTypes: pumpInstructions.map(instruction => instruction.parsed?.type || instruction.data?.slice?.(0, 12) || "unparsed").slice(0, 5),
-                    extractedMintCount: mints.length,
-                    mintSamples: mints.slice(0, 3),
-                    logSamples: logs.filter(line => /Program log: Instruction:|Program data:/i.test(line)).slice(0, 6)
-                  });
-                  if (createLogs.length || mints.length) break;
-                } catch (error) {
-                  inspected.push({ signature, error: error.message });
-                }
-              }
-              const createMatch = inspected.find(item => item.createLogs?.length || item.extractedMintCount > 0);
-              const transaction = { inspectedCount: inspected.length, createMatch: createMatch || null, samples: inspected.slice(0, 4) };
-              return { signatures: signatures.length, pendingSignatures: Array.isArray(pending) ? pending.length : 0, transaction };
+            ["pumpFun", async () => {
+              const result = await fetchProviderJson(env, "pump-diagnostics", "https://frontend-api-v3.pump.fun/coins?offset=0&limit=5&sort=created_timestamp&order=DESC&includeNsfw=false", { ttlSeconds: 20, timeoutMs: 12000 });
+              const rows = Array.isArray(result.data) ? result.data : (Array.isArray(result.data?.coins) ? result.data.coins : []);
+              return { count: rows.length, sample: rows.slice(0, 3).map(coin => ({ mint: coin.mint || coin.address || null, name: coin.name || null, symbol: coin.symbol || null, created_timestamp: coin.created_timestamp || null })), cache: result.cache };
             }],
-
+            ["helius", async () => ({ configured: Boolean(env.HELIUS_API_KEY), role: "optional on-chain enrichment; not required for latest Pump.fun feed" })]
           ];
           await Promise.all(checks.map(async ([name, check]) => {
             try { diagnostics.providers[name] = { ok: true, ...(await check()) }; }
