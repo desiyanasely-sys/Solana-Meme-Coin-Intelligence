@@ -31,6 +31,7 @@
         <button class="nav-item" data-page="paper"><span>⇄</span> Paper Trading</button>
         <button class="nav-item" data-page="journal"><span>▤</span> Trading Journal</button>
         <button class="nav-item" data-page="settings"><span>⚙</span> Settings</button>
+        <button class="nav-item" data-page="account"><span>♙</span> Account / Login</button>
       </nav>
       <div class="sidebar-bottom">
         <div class="connection"><span class="pulse"></span><span id="connection-label">Connecting to market data</span></div>
@@ -203,10 +204,25 @@
           <article class="panel danger-panel"><h3>Reset paper account</h3><p>Delete open positions, trade history and reset the virtual balance. This cannot be undone.</p><button class="danger-btn" id="reset-account">Reset simulation data</button></article>
         </div>
       </section>
+      <section class="page" id="page-account">
+        <div class="toolbar"><div><h2>MEME INTEL Account</h2><p>Sign in to securely sync your paper trading account and journal across devices.</p></div></div>
+        <article class="panel account-auth-panel">
+          <div id="account-auth-status" class="notice">Not signed in. Your data is currently saved only in this browser.</div>
+          <div id="account-auth-form">
+            <label>Email address<input id="auth-email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
+            <label>Password<input id="auth-password" type="password" autocomplete="current-password" minlength="8" placeholder="At least 8 characters" required></label>
+            <div class="auth-actions"><button class="primary-btn" id="auth-sign-in" type="button">Sign in</button><button class="secondary-btn" id="auth-sign-up" type="button">Create account</button></div>
+            <p class="muted" id="auth-message" aria-live="polite">Create an account or sign in to enable cloud backup.</p>
+          </div>
+          <div id="account-auth-user" hidden><p id="auth-user-email"></p><button class="danger-btn" id="auth-sign-out" type="button">Sign out</button></div>
+        </article>
+        <article class="panel"><h3>Cloud sync</h3><p>Your paper balance, open positions, trade journal, and Auto Engine settings are backed up to your private Supabase account. Each account can only access its own data.</p><p class="muted">Your existing browser data is uploaded the first time you sign in if your cloud account has no saved trading data.</p></article>
+      </section>
       <footer>MARKET DATA BY DEXSCREENER · SIMULATION ONLY · NOT FINANCIAL ADVICE</footer>
     </main>
   </div>
   <div class="toast" id="toast"></div>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="/app.js" defer></script>
 </body>
 </html>
