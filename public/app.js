@@ -621,32 +621,36 @@ function renderJournal() {
   $("journal-drawdown").textContent = pct(maxDrawdown);
   $("journal-auto-sells").textContent = sells.filter(t => t.auto === true).length;
   $("journal-manual-sells").textContent = sells.filter(t => t.auto !== true).length;
-  const byDay = new Map();
-  sells.forEach(t => { const day = new Date(t.time).toLocaleDateString("en-CA"); byDay.set(day, (byDay.get(day) || 0) + Number(t.realized || 0)); });
-  const days = [...byDay.entries()].sort((a,b) => a[0].localeCompare(b[0])).slice(-30);
   const chart = $("journal-daily-chart");
   if (chart) {
-    if (!days.length) chart.innerHTML = '<div class="empty">No realized results yet. Cumulative performance line will appear after the first SELL.</div>';
-    else {
+    const chronological = [...sells].sort((a,b) => new Date(a.time) - new Date(b.time)).slice(-30);
+    if (!chronological.length) {
+      chart.innerHTML = '<div class="empty">No realized results yet. Performance line will appear after the first SELL.</div>';
+    } else {
       let running = 0;
-      const points = days.map(([day,value]) => ({ day, daily:value, cumulative:(running += value) }));
+      const points = chronological.map((trade,index) => ({
+        label: new Date(trade.time).toLocaleDateString("en-US",{month:"short",day:"numeric"}) + " " + new Date(trade.time).toLocaleTimeString("en-US",{hour:"2-digit",minute:"2-digit"}),
+        daily: Number(trade.realized || 0),
+        cumulative: (running += Number(trade.realized || 0)),
+        type: trade.symbol || "Token"
+      }));
       const values = points.map(p => p.cumulative);
-      const min = Math.min(0, ...values), max = Math.max(0, ...values);
-      const span = Math.max(1, max - min);
-      const width = Math.max(620, points.length * 76), height = 260;
-      const left = 66, right = 22, top = 24, bottom = 48;
-      const plotW = width-left-right, plotH = height-top-bottom;
-      const x = i => left + (points.length === 1 ? plotW/2 : i*plotW/(points.length-1));
-      const y = v => top + (max-v)/span*plotH;
-      const path = points.map((p,i) => (i ? "L" : "M") + x(i).toFixed(1) + "," + y(p.cumulative).toFixed(1)).join(" ");
-      const zeroY = y(0);
-      const labels = points.map((p,i) => '<text x="' + x(i).toFixed(1) + '" y="' + (height-17) + '" text-anchor="middle">' + esc(p.day.slice(5)) + '</text>').join("");
-      const dots = points.map((p,i) => '<circle cx="' + x(i).toFixed(1) + '" cy="' + y(p.cumulative).toFixed(1) + '" r="4"><title>' + esc(p.day) + ' · daily ' + money(p.daily) + ' · cumulative ' + money(p.cumulative) + '</title></circle>').join("");
-      const grid = [0,0.25,0.5,0.75,1].map(k => {
-        const value = max - span*k, yy = top + plotH*k;
-        return '<line x1="' + left + '" y1="' + yy.toFixed(1) + '" x2="' + (width-right) + '" y2="' + yy.toFixed(1) + '"/><text x="' + (left-10) + '" y="' + (yy+4).toFixed(1) + '" text-anchor="end">' + money(value) + '</text>';
+      let min = Math.min(0, ...values), max = Math.max(0, ...values);
+      if (max - min < 1) { max += 0.5; min -= 0.5; }
+      const span = max-min;
+      const width = Math.max(640, points.length*82), height=280;
+      const left=104,right=24,top=26,bottom=56;
+      const plotW=width-left-right,plotH=height-top-bottom;
+      const x=i=>left+(points.length===1?plotW/2:i*plotW/(points.length-1));
+      const y=v=>top+(max-v)/span*plotH;
+      const path=points.map((p,i)=>(i?"L":"M")+x(i).toFixed(1)+","+y(p.cumulative).toFixed(1)).join(" ");
+      const labels=points.map((p,i)=>'<text x="'+x(i).toFixed(1)+'" y="'+(height-22)+'" text-anchor="middle">'+esc(p.label)+'</text>').join("");
+      const dots=points.map((p,i)=>'<circle cx="'+x(i).toFixed(1)+'" cy="'+y(p.cumulative).toFixed(1)+'" r="4"><title>'+esc(p.label)+' · '+esc(p.type)+' · exit '+money(p.daily)+' · cumulative '+money(p.cumulative)+'</title></circle>').join("");
+      const grid=[0,0.25,0.5,0.75,1].map(k=>{
+        const value=max-span*k, yy=top+plotH*k;
+        return '<line x1="'+left+'" y1="'+yy.toFixed(1)+'" x2="'+(width-right)+'" y2="'+yy.toFixed(1)+'"/><text x="'+(left-12)+'" y="'+(yy+4).toFixed(1)+'" text-anchor="end">'+(value<0?"−":"")+ "$"+Math.abs(value).toFixed(2)+'</text>';
       }).join("");
-      chart.innerHTML = '<div class="journal-line-summary"><span> CUMULATIVE REALIZED P&amp;L </span><strong class="' + (running >= 0 ? "positive" : "negative") + '">' + money(running) + '</strong></div><div class="journal-line-scroll"><svg class="journal-line-svg" viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="Cumulative realized profit and loss line chart">' + grid + '<line class="journal-zero-line" x1="' + left + '" y1="' + zeroY.toFixed(1) + '" x2="' + (width-right) + '" y2="' + zeroY.toFixed(1) + '"/><path class="journal-line-path" d="' + path + '"/>' + dots + labels + '</svg></div><p class="journal-chart-note">Each point shows cumulative realized P&amp;L at the end of that day. Tap or hold a point to inspect daily and cumulative results.</p>';
+      chart.innerHTML='<div class="journal-line-summary"><span>CUMULATIVE REALIZED P&amp;L · LAST '+points.length+' EXITS</span><strong class="'+(running>=0?"positive":"negative")+'">'+money(running)+'</strong></div><div class="journal-line-scroll"><svg class="journal-line-svg" viewBox="0 0 '+width+' '+height+'" role="img" aria-label="Cumulative realized profit and loss line chart by exit event">'+grid+'<line class="journal-zero-line" x1="'+left+'" y1="'+y(0).toFixed(1)+'" x2="'+(width-right)+'" y2="'+y(0).toFixed(1)+'"/><path class="journal-line-path" d="'+path+'"/>'+dots+labels+'</svg></div><p class="journal-chart-note">Each point represents one SELL event. The line tracks cumulative realized P&amp;L after each exit. Hold a point to inspect the token, exit result and cumulative total. Scroll horizontally to see older exits.</p>';
     }
   }
   $("journal-rows").innerHTML = account.trades.map(t => '<tr><td>' + new Date(t.time).toLocaleString() + '</td><td class="' + (t.type === "BUY" ? "positive" : "negative") + '">' + t.type + '<small class="token-sub">' + (t.source === "AUTO ENGINE" || t.auto ? "AUTO ENGINE" : "MANUAL") + '</small></td><td>' + esc(t.symbol) + '<small class="token-sub">' + shortAddress(t.mint) + '</small></td><td>' + money(t.price) + '</td><td>' + t.quantity.toLocaleString("en-US",{maximumFractionDigits:4}) + '</td><td>' + money(t.fee) + '</td><td class="' + (t.realized >= 0 ? "positive" : "negative") + '">' + (t.type === "SELL" ? money(t.realized) : "—") + '</td></tr>').join("") || '<tr><td colspan="7" class="empty">No trades recorded yet.</td></tr>';
