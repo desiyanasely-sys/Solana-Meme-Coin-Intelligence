@@ -178,6 +178,10 @@ async function discoverPumpMints(env, statuses) {
     const mints = new Map();
     for (const { signature, tx } of txs) {
       if (!tx?.meta || tx.meta.err) continue;
+      const logs = tx.meta.logMessages || [];
+      // Ignore ordinary buys/sells and wallet-first-seen token balances.
+      // Only Pump transactions that explicitly execute a token-create instruction qualify.
+      if (!logs.some(line => /Instruction: Create(?:V2)?/i.test(line))) continue;
       const before = new Set((tx.meta.preTokenBalances || []).map(b => b.mint));
       const after = tx.meta.postTokenBalances || [];
       for (const balance of after) {
