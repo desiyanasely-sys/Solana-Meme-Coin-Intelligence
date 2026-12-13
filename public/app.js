@@ -9,9 +9,13 @@ let account = loadAccount();
 function loadAccount() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORE_KEY));
-    if (saved && Array.isArray(saved.positions) && Array.isArray(saved.trades)) return saved;
+    if (saved && Array.isArray(saved.positions) && Array.isArray(saved.trades)) {
+      saved.autoConfig ||= { amount: 25, maxPositions: 3, maxDaily: 5 };
+      saved.autoState ||= { enabled: false, lastScanAt: null, lastMessage: "Engine is OFF." };
+      return saved;
+    }
   } catch {}
-  return { initialBalance: STARTING_BALANCE, cash: STARTING_BALANCE, positions: [], trades: [], settings: { fee: 0.5, slippage: 1 } };
+  return { initialBalance: STARTING_BALANCE, cash: STARTING_BALANCE, positions: [], trades: [], settings: { fee: 0.5, slippage: 1 }, autoConfig: { amount: 25, maxPositions: 3, maxDaily: 5 }, autoState: { enabled: false, lastScanAt: null, lastMessage: "Engine is OFF." } };
 }
 function saveAccount() { localStorage.setItem(STORE_KEY, JSON.stringify(account)); }
 function money(n) { return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: n < 1 ? 6 : 2 }).format(Number(n || 0)); }
@@ -27,7 +31,7 @@ function nav(page) {
   $("page-title").textContent = titles[page] || "Dashboard";
   if (page === "signals") renderEarlySignals();
   if (page === "risk") renderTokenRisk();
-  if (page === "paper") renderPaper();
+  if (page === "paper") { renderPaper(); renderAutoEngine(); }
   if (page === "journal") renderJournal();
   if (page === "settings") renderSettings();
 }
@@ -106,6 +110,7 @@ async function loadTokens() {
       await refreshPositionMarks();
       renderDashboard();
       renderPaper();
+      if (response.ok && !tokenDataIsStale) await runAutoTradingScan();
       if (!response.ok) notify("Showing available tokens; some data feeds failed");
       return;
     }
@@ -420,6 +425,7 @@ function renderDashboard() {
 }
 function renderPaper() {
   renderLivePaperBalance();
+  renderAutoEngine();
   $("paper-balance").textContent = money(account.cash);
   $("open-positions").innerHTML = account.positions.map(pos => {
     const price = positionValue(pos), pnl = positionPnl(pos), value = price * pos.quantity;
@@ -428,9 +434,10 @@ function renderPaper() {
   document.querySelectorAll("[data-sell]").forEach(btn => btn.addEventListener("click", () => closePosition(btn.dataset.mint, Number(btn.dataset.sell))));
   renderDashboard();
 }
-function openPosition() {
-  const mint = $("trade-mint").value.trim(), symbol = $("trade-symbol").value.trim().toUpperCase() || "TOKEN";
-  const price = Number($("trade-price").value), amount = Number($("trade-amount").value);
+function openPosition(options = {}) {
+  const mint = String(options.mint ?? $("trade-mint").value).trim();
+  const symbol = String(options.symbol ?? $("trade-symbol").value).trim().toUpperCase() || "TOKEN";
+  const price = Number(options.price ?? $("trade-price").value), amount = Number(options.amount ?? $("trade-amount").value);
   const feeRate = Number($("fee-setting").value) / 100, slipRate = Number($("slippage-setting").value) / 100;
   const takeProfitPct = 100, stopLossPct = 80;
   if (!(takeProfitPct > 0) || !(stopLossPct > 0) || stopLossPct >= 100) return notify("Enter valid take-profit and stop-loss percentages");
@@ -440,8 +447,15 @@ function openPosition() {
   if (total > account.cash) return notify("Insufficient virtual balance");
   const quantity = amount / fillPrice;
   let pos = account.positions.find(p => p.mint === mint);
-  if (!pos) { pos = { mint, symbol, quantity: 0, avgPrice: 0, entryFees: 0, entries: [], lastPrice: price, takeProfitPct, stopLossPct }; account.positions.push(pos); }
-  pos.takeProfitPct = takeProfitPct; pos.stopLossPct = stopLossPct; pos.tp1Hit = false; pos.breakEvenStop = null;
+  if (!pos) {
+    pos = { mint, symbol, quantity: 0, avgPrice: 0, entryFees: 0, entries: [], lastPrice: price, takeProfitPct, stopLossPct, tp1Hit: false, breakEvenStop: null };
+    account.positions.push(pos);
+  }
+  // Averaging into an existing position must never reset TP1 or break-even protection.
+  pos.takeProfitPct = takeProfitPct;
+  if (typeof pos.tp1Hit !== "boolean") pos.tp1Hit = false;
+  if (pos.tp1Hit) { pos.stopLossPct = 0; pos.breakEvenStop = pos.breakEvenStop || pos.avgPrice; }
+  else pos.stopLossPct = stopLossPct;
   const previousCost = pos.avgPrice * pos.quantity;
   pos.quantity += quantity;
   pos.avgPrice = (previousCost + amount) / pos.quantity;
@@ -449,9 +463,111 @@ function openPosition() {
   pos.lastPrice = price;
   pos.entries.push({ price: fillPrice, amount, quantity, fee, time: new Date().toISOString() });
   account.cash -= total;
-  account.trades.unshift({ time: new Date().toISOString(), type: "BUY", mint, symbol, price: fillPrice, quantity, fee, realized: 0, amount });
+  account.trades.unshift({ time: new Date().toISOString(), type: "BUY", mint, symbol, price: fillPrice, quantity, fee, realized: 0, amount, auto: options.auto === true, source: options.auto ? "AUTO ENGINE" : "MANUAL" });
   saveAccount(); renderPaper(); renderJournal(); renderDashboard();
-  notify(`Paper BUY recorded: ${symbol}`);
+  if (!options.auto) notify(`Paper BUY recorded: ${symbol}`);
+}
+function renderAutoEngine() {
+  if (!$("auto-toggle")) return;
+  const cfg = account.autoConfig || (account.autoConfig = { amount: 25, maxPositions: 3, maxDaily: 5 });
+  const state = account.autoState || (account.autoState = { enabled: false, lastScanAt: null, lastMessage: "Engine is OFF." });
+  $("auto-amount").value = cfg.amount;
+  $("auto-max-positions").value = cfg.maxPositions;
+  $("auto-max-daily").value = cfg.maxDaily;
+  $("auto-engine-status").textContent = state.enabled ? "ON · PAPER ONLY" : "OFF";
+  $("auto-engine-status").className = "auto-status " + (state.enabled ? "auto-on" : "auto-off");
+  $("auto-toggle").textContent = state.enabled ? "STOP AUTO PAPER TRADING" : "START AUTO PAPER TRADING";
+  $("auto-toggle").className = state.enabled ? "danger-btn" : "primary-btn";
+  const today = new Date().toISOString().slice(0,10);
+  $("auto-today-count").textContent = account.trades.filter(t => t.type === "BUY" && t.auto && String(t.time).slice(0,10) === today).length;
+  $("auto-open-count").textContent = account.positions.filter(p => p.autoManaged).length;
+  $("auto-last-scan").textContent = state.lastScanAt ? new Date(state.lastScanAt).toLocaleTimeString() : "Not started";
+  $("auto-engine-log").textContent = state.lastMessage || "Waiting for next market scan.";
+}
+function saveAutoConfig() {
+  const amount = Number($("auto-amount").value);
+  const maxPositions = Number($("auto-max-positions").value);
+  const maxDaily = Number($("auto-max-daily").value);
+  if (!(amount >= 5 && amount <= 250) || !(maxPositions >= 1 && maxPositions <= 10) || !(maxDaily >= 1 && maxDaily <= 20)) {
+    notify("Limits: $5–$250 per trade, 1–10 positions, 1–20 entries/day");
+    return false;
+  }
+  account.autoConfig = { amount, maxPositions: Math.floor(maxPositions), maxDaily: Math.floor(maxDaily) };
+  saveAccount(); renderAutoEngine(); notify("Auto Trading limits saved");
+  return true;
+}
+function setAutoTrading(enabled) {
+  account.autoState ||= { lastScanAt: null, lastMessage: "" };
+  account.autoState.enabled = enabled;
+  account.autoState.lastMessage = enabled
+    ? "Engine ON. Waiting for a fresh market scan; entries require every rule to pass."
+    : "Engine OFF. Existing paper positions continue to follow TP/SL rules.";
+  saveAccount(); renderAutoEngine();
+  notify(enabled ? "Auto Paper Trading started" : "Auto Paper Trading stopped");
+}
+async function runAutoTradingScan() {
+  const state = account.autoState;
+  if (!state?.enabled || tokenDataIsStale || !tokens.length) return;
+  const now = Date.now();
+  state.lastScanAt = new Date(now).toISOString();
+  const cfg = account.autoConfig || { amount: 25, maxPositions: 3, maxDaily: 5 };
+  const today = new Date(now).toISOString().slice(0,10);
+  const todayEntries = account.trades.filter(t => t.type === "BUY" && t.auto && String(t.time).slice(0,10) === today).length;
+  if (todayEntries >= cfg.maxDaily) {
+    state.lastMessage = `Daily auto-entry limit reached (${todayEntries}/${cfg.maxDaily}).`;
+    saveAccount(); renderAutoEngine(); return;
+  }
+  if (account.positions.filter(p => p.autoManaged).length >= cfg.maxPositions) {
+    state.lastMessage = `Maximum open auto positions reached (${cfg.maxPositions}).`;
+    saveAccount(); renderAutoEngine(); return;
+  }
+  const eligible = tokens.map(token => ({ token, signals: deriveEarlySignals(token), risk: analyzeTokenRisk(token) }))
+    .filter(({token,signals,risk}) => {
+      const names = signals.signals.map(s => s.name);
+      const m = token.metrics || {};
+      const authorityVerified = token.onChain?.dataAvailable === true
+        && !token.onChain.mintAuthority && !token.onChain.freezeAuthority;
+      const recentEntry = account.trades.some(t => t.type === "BUY" && t.auto && t.mint === token.address && now - new Date(t.time).getTime() < 6*60*60*1000);
+      return token.candidate === true
+        && names.includes("EARLY ACCUMULATION")
+        && names.includes("INCREASING BUY PRESSURE")
+        && names.includes("VOLUME EXPANSION")
+        && Number(m.liquidityUsd) >= 10000
+        && Number(m.ageMinutes) >= 5 && Number(m.ageMinutes) <= 180
+        && Number(m.sells5m) <= Number(m.buys5m)
+        && risk.level !== "high" && risk.level !== "review"
+        && authorityVerified
+        && Number(token.priceUsd) > 0
+        && !account.positions.some(p => p.mint === token.address)
+        && !recentEntry;
+    })
+    .sort((a,b) => Number(b.token.scorePercent || 0) - Number(a.token.scorePercent || 0));
+  if (!eligible.length) {
+    state.lastMessage = "Scan complete: no token passed every entry and risk rule. No trade opened.";
+    saveAccount(); renderAutoEngine(); return;
+  }
+  const slots = Math.max(0, cfg.maxPositions - account.positions.filter(p => p.autoManaged).length);
+  const dailySlots = Math.max(0, cfg.maxDaily - todayEntries);
+  let opened = 0;
+  for (const item of eligible.slice(0, Math.min(slots, dailySlots))) {
+    if (account.cash < cfg.amount * (1 + Number(account.settings.fee || 0.5)/100)) break;
+    const token = item.token;
+    $("trade-mint").value = token.address;
+    $("trade-symbol").value = token.symbol || token.name || "TOKEN";
+    $("trade-price").value = token.priceUsd;
+    $("trade-amount").value = cfg.amount;
+    const before = account.trades.length;
+    openPosition({ mint: token.address, symbol: token.symbol || token.name || "TOKEN", price: token.priceUsd, amount: cfg.amount, auto: true });
+    if (account.trades.length > before) {
+      const pos = account.positions.find(p => p.mint === token.address);
+      if (pos) pos.autoManaged = true;
+      opened++;
+    }
+  }
+  state.lastMessage = opened
+    ? `Scan complete: ${opened} automatic paper entr${opened === 1 ? "y" : "ies"} opened. Entry filters and risk checks passed.`
+    : "Scan complete: candidates found, but virtual balance or position limits prevented entry.";
+  saveAccount(); renderAutoEngine();
 }
 function closePosition(mint, percentToSell, autoReason = "") {
   const index = account.positions.findIndex(p => p.mint === mint);
@@ -493,7 +609,9 @@ function exportCsv() {
   const url = URL.createObjectURL(new Blob([csv], { type:"text/csv" }));
   const a = document.createElement("a"); a.href = url; a.download = "solana-paper-trading-journal.csv"; a.click(); URL.revokeObjectURL(url);
 }
-$("buy-btn").addEventListener("click", openPosition);
+$("buy-btn").addEventListener("click", () => openPosition());
+$("auto-toggle")?.addEventListener("click", () => setAutoTrading(!account.autoState?.enabled));
+$("auto-save-config")?.addEventListener("click", saveAutoConfig);
 $("refresh-btn").addEventListener("click", loadTokens);
 $("scanner-refresh").addEventListener("click", loadTokens);
 $("risk-refresh")?.addEventListener("click", loadTokens);
@@ -515,12 +633,14 @@ $("save-settings").addEventListener("click", () => {
 $("reset-account").addEventListener("click", () => {
   if (!confirm("Reset all paper positions, trades and balance? This cannot be undone.")) return;
   account = { initialBalance: Number($("starting-balance").value) || STARTING_BALANCE, cash: Number($("starting-balance").value) || STARTING_BALANCE, positions: [], trades: [], settings: { fee: Number($("default-fee").value) || .5, slippage: Number($("default-slippage").value) || 1 } };
-  saveAccount(); renderPaper(); renderJournal(); renderDashboard(); notify("Paper account reset");
+  account.autoConfig = { amount: 25, maxPositions: 3, maxDaily: 5 };
+  account.autoState = { enabled: false, lastScanAt: null, lastMessage: "Engine is OFF." };
+  saveAccount(); renderPaper(); renderJournal(); renderDashboard(); renderAutoEngine(); notify("Paper account reset");
 });
 async function init() {
   $("fee-setting").value = account.settings.fee;
   $("slippage-setting").value = account.settings.slippage;
-  renderDashboard(); renderPaper(); renderJournal(); renderSettings();
+  renderDashboard(); renderPaper(); renderJournal(); renderSettings(); renderAutoEngine();
   await loadTokens();
   setInterval(loadTokens, 60000);
 }
