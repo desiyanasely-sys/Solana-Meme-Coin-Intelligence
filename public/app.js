@@ -8,6 +8,7 @@ let authUser = null;
 let cloudSyncTimer = null;
 let cloudSyncInProgress = false;
 let tokens = [];
+let activeScannerSource = "pump.fun";
 let lastTokensUpdatedAt = null;
 let tokenDataIsStale = false;
 let account = loadAccount();
@@ -214,7 +215,8 @@ function mergeDiscoveredTokensIntoWatchlist(discovered) {
   const byMint = new Map(account.watchlist.map(item => [item.address, item]));
   for (const token of discovered) {
     const previous = byMint.get(token.address);
-    byMint.set(token.address, { ...(previous || {}), ...token, firstSeenAt: previous?.firstSeenAt || token.firstSeenAt || now, lastSeenAt: now, lastMarketUpdateAt: token.marketAvailable === false ? (previous?.lastMarketUpdateAt || null) : now, marketAvailable: token.marketAvailable !== false });
+    const mergedSources = [...new Set([...(previous?.discoverySources || (previous?.discoverySource ? [previous.discoverySource] : [])), ...(token.discoverySources || (token.discoverySource ? [token.discoverySource] : []))])];
+    byMint.set(token.address, { ...(previous || {}), ...token, discoverySources: mergedSources, discoverySource: token.discoverySource || previous?.discoverySource || mergedSources[0] || "dexscreener", firstSeenAt: previous?.firstSeenAt || token.firstSeenAt || now, lastSeenAt: now, lastMarketUpdateAt: token.marketAvailable === false ? (previous?.lastMarketUpdateAt || null) : now, marketAvailable: token.marketAvailable !== false });
   }
   account.watchlist = [...byMint.values()].sort((a,b) => new Date(b.lastSeenAt || 0) - new Date(a.lastSeenAt || 0)).slice(0,300);
   saveAccount();
@@ -263,6 +265,7 @@ async function loadTokens() {
 
     // Keep usable results visible even when the provider reports a partial failure.
     tokens = Array.isArray(data.tokens) ? data.tokens : [];
+    renderScannerSourceTabs();
     mergeDiscoveredTokensIntoWatchlist(tokens);
     await refreshPersistentWatchlist();
     lastTokensUpdatedAt = data.updatedAt || new Date().toISOString();
@@ -298,7 +301,7 @@ async function loadTokens() {
     const message = error?.name === "TypeError"
       ? "Network request failed. Check connection and retry."
       : (error.message || "Unknown scanner error");
-    $("scanner-tokens").innerHTML = `<tr><td colspan="8" class="empty">${esc(message)} · Retry refresh.</td></tr>`;
+    $("scanner-tokens").innerHTML = `<tr><td colspan="9" class="empty">${esc(message)} · Retry refresh.</td></tr>`;
     notify("Could not refresh market data");
   }
 }
@@ -332,9 +335,11 @@ function tokenRow(token, scanner = false) {
   const m = token.metrics;
   const logo = token.logo ? `<img src="${esc(token.logo)}" alt="" loading="lazy" onerror="this.remove()">` : esc((token.symbol || "?").slice(0,2));
   const status = token.candidate ? '<span class="tag">EARLY CANDIDATE*</span>' : '<span class="tag watch">WATCH</span>';
-  const action = `<button class="small-btn" data-trade="${esc(token.address)}">Paper BUY</button>`;
+  const action = `<button class="small-btn" data-trade="${esc(token.address)}" ${token.marketAvailable === false ? "disabled title=\\"Waiting for DEX market\\"" : ""}>Paper BUY</button>`;
   if (!scanner) return `<tr><td data-label="TOKEN"><div class="token-cell"><span class="token-avatar">${logo}</span><span><b class="token-name">${esc(token.symbol)}</b><small class="token-sub">${esc(token.name)}</small></span></div></td><td>${money(token.priceUsd)}</td><td class="${m.buyPressure >= 0 ? "positive" : "negative"}">${pct(m.buyPressure)}</td><td>${money(m.liquidityUsd)}</td><td data-label="SCANNER SCORE" class="score">${token.scorePercent}%</td><td>${status}</td></tr>`;
-  return `<tr><td><div class="token-cell"><span class="token-avatar">${logo}</span><span><button class="project-link" data-project="${esc(token.address)}">${esc(token.symbol)}</button><small class="token-sub" title="${esc(token.address)}">${shortAddress(token.address)}</small></span></div></td><td>${money(token.priceUsd)}</td><td>${m.buys5m} / ${m.sells5m}<small class="token-sub">${pct(m.buyPressure)} buy pressure</small></td><td>${money(m.volume5m)}</td><td>${money(m.liquidityUsd)}</td><td>${m.ageMinutes == null ? "—" : m.ageMinutes + "m"}</td><td class="score">${token.scorePercent}%<small class="token-sub">${token.score}/80 pts</small></td><td>${action}</td></tr>`;
+  const sourceLabel = (token.discoverySources || [token.discoverySource || "dexscreener"]).map(source => source === "pump.fun" ? "Pump.fun" : source === "geckoterminal" ? "GeckoTerminal" : "DexScreener").join(" + ");
+  const marketLabel = token.marketAvailable === false ? '<span class="tag watch">NO DEX PAIR</span>' : sourceLabel;
+  return `<tr><td><div class="token-cell"><span class="token-avatar">${logo}</span><span><button class="project-link" data-project="${esc(token.address)}">${esc(token.symbol)}</button><small class="token-sub" title="${esc(token.address)}">${shortAddress(token.address)}</small></span></div></td><td>${esc(marketLabel)}</td><td>${money(token.priceUsd)}</td><td>${m.buys5m} / ${m.sells5m}<small class="token-sub">${pct(m.buyPressure)} buy pressure</small></td><td>${money(m.volume5m)}</td><td>${money(m.liquidityUsd)}</td><td>${m.ageMinutes == null ? "—" : m.ageMinutes + "m"}</td><td class="score">${token.scorePercent}%<small class="token-sub">${token.score}/80 pts</small></td><td>${action}</td></tr>`;
 }
 function renderTokenTables() {
   filterScanner();
@@ -476,17 +481,44 @@ function renderTokenRisk() {
   }).join("") || '<div class="empty">No tokens match this risk filter in the current scanner snapshot.</div>';
   document.querySelectorAll("[data-risk-project]").forEach(btn => btn.addEventListener("click", () => openProjectDetails(btn.dataset.riskProject)));
 }
+function tokenSources(token) {
+  if (Array.isArray(token.discoverySources) && token.discoverySources.length) return token.discoverySources;
+  if (token.discoverySource) return [token.discoverySource];
+  if (token.discoveredBy === "helius-pump-program" || token.dexId === "pump.fun") return ["pump.fun"];
+  return ["dexscreener"];
+}
+function renderScannerSourceTabs() {
+  const counts = {
+    "pump.fun": tokens.filter(token => tokenSources(token).includes("pump.fun")).length,
+    "dexscreener": tokens.filter(token => tokenSources(token).includes("dexscreener")).length,
+    "geckoterminal": tokens.filter(token => tokenSources(token).includes("geckoterminal")).length
+  };
+  $("source-count-pump").textContent = counts["pump.fun"];
+  $("source-count-dex").textContent = counts.dexscreener;
+  $("source-count-gecko").textContent = counts.geckoterminal;
+  document.querySelectorAll("[data-source]").forEach(button => {
+    const active = button.dataset.source === activeScannerSource;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+  });
+}
 function filterScanner() {
   const query = ($("token-search")?.value || "").toLowerCase();
   const minScore = Number($("score-filter")?.value || 0);
   const minLiq = Number($("liquidity-filter")?.value || 0);
-  const filtered = tokens.filter(t => (t.symbol + " " + t.name + " " + t.address).toLowerCase().includes(query) && t.scorePercent >= minScore && t.metrics.liquidityUsd >= minLiq);
-  $("scanner-tokens").innerHTML = filtered.map(t => tokenRow(t, true)).join("") || '<tr><td colspan="8" class="empty">No token matches these filters.</td></tr>';
+  const filtered = tokens.filter(t => tokenSources(t).includes(activeScannerSource) && (t.symbol + " " + t.name + " " + t.address).toLowerCase().includes(query) && t.scorePercent >= minScore && Number(t.metrics?.liquidityUsd || 0) >= minLiq);
+  $("scanner-tokens").innerHTML = filtered.map(t => tokenRow(t, true)).join("") || '<tr><td colspan="9" class="empty">No tokens discovered from this source yet.</td></tr>';
   document.querySelectorAll("[data-trade]").forEach(btn => btn.addEventListener("click", () => {
     const token = tokens.find(t => t.address === btn.dataset.trade);
-    if (!token) return;
+    if (!token || token.marketAvailable === false || !(Number(token.priceUsd) > 0)) return;
     $("trade-mint").value = token.address; $("trade-symbol").value = token.symbol; $("trade-price").value = token.priceUsd || ""; nav("paper");
   }));
+}
+function selectScannerSource(source) {
+  if (!["pump.fun", "dexscreener", "geckoterminal"].includes(source)) return;
+  activeScannerSource = source;
+  renderScannerSourceTabs();
+  filterScanner();
 }
 
 let activeProjectAddress = "";
@@ -884,6 +916,7 @@ $("reset-account").addEventListener("click", () => {
   account.autoState = { enabled: false, lastScanAt: null, lastMessage: "Engine is OFF." };
   saveAccount(); renderPaper(); renderJournal(); renderDashboard(); renderAutoEngine(); notify("Paper account reset");
 });
+document.querySelectorAll("[data-source]").forEach(button => button.addEventListener("click", () => selectScannerSource(button.dataset.source)));
 async function init() {
   $("fee-setting").value = account.settings.fee;
   $("slippage-setting").value = account.settings.slippage;
