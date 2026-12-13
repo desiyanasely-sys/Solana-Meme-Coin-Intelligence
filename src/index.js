@@ -84,7 +84,70 @@ async function readFeed(name, url, statuses) {
   }
 }
 
-async function discoverTokens() {
+async function enrichWithHelius(tokens, env, statuses) {
+  if (!env.HELIUS_API_KEY) {
+    statuses.helius = { ok: false, configured: false, error: "HELIUS_API_KEY is not configured on the Worker." };
+    return tokens;
+  }
+  if (!tokens.length) {
+    statuses.helius = { ok: true, configured: true, count: 0, note: "Skipped: no market tokens were available to enrich." };
+    return tokens;
+  }
+
+  try {
+    // One batched DAS request for metadata and mint authority checks.
+    // Helius DAS calls consume credits; keep the batch bounded and let the
+    // existing /api/tokens 60-second cache prevent repeated requests.
+    const batch = tokens.slice(0, 30);
+    const response = await fetch(`https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(env.HELIUS_API_KEY)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "meme-intel-assets",
+        method: "getAssetBatch",
+        params: { ids: batch.map(token => token.address) }
+      }),
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const payload = await response.json();
+    if (payload.error) throw new Error(payload.error.message || "Helius DAS request failed");
+    const assets = Array.isArray(payload.result) ? payload.result : [];
+    const byMint = new Map(assets.filter(asset => asset?.id).map(asset => [asset.id, asset]));
+
+    const enriched = tokens.map(token => {
+      const asset = byMint.get(token.address);
+      if (!asset) return token;
+      const info = asset.token_info || {};
+      const metadata = asset.content?.metadata || {};
+      const links = asset.content?.links || {};
+      return {
+        ...token,
+        name: token.name && token.name !== "Unknown" ? token.name : (metadata.name || token.name),
+        symbol: token.symbol && token.symbol !== "—" ? token.symbol : (metadata.symbol || token.symbol),
+        logo: token.logo || links.image || null,
+        onChain: {
+          dataAvailable: true,
+          supply: info.supply == null ? null : Number(info.supply),
+          decimals: info.decimals == null ? null : Number(info.decimals),
+          mintAuthority: info.mint_authority || null,
+          freezeAuthority: info.freeze_authority || null,
+          tokenProgram: info.token_program || null,
+          mutable: asset.mutable == null ? null : Boolean(asset.mutable)
+        }
+      };
+    });
+    const matched = enriched.filter(token => token.onChain?.dataAvailable).length;
+    statuses.helius = { ok: true, configured: true, requested: batch.length, count: matched };
+    return enriched;
+  } catch (error) {
+    statuses.helius = { ok: false, configured: true, error: error.message };
+    return tokens;
+  }
+}
+
+async function discoverTokens(env) {
   const statuses = {};
   const feeds = [
     ["latestProfiles", "https://api.dexscreener.com/token-profiles/latest/v1"],
@@ -206,6 +269,7 @@ async function discoverTokens() {
     }
   }
 
+  tokens = await enrichWithHelius(tokens, env, statuses);
   tokens.sort((a,b)=>b.scorePercent-a.scorePercent);
   return { tokens, sourceStatus: statuses };
 }
@@ -215,7 +279,7 @@ export default {
     if (url.pathname.startsWith("/api/")) {
       try {
         if (url.pathname === "/api/health") {
-          return json({ ok: true, app: "Solana Meme Coin Intelligence", version: "0.2.0", provider: "DexScreener" });
+          return json({ ok: true, app: "Solana Meme Coin Intelligence", version: "0.2.0", providers: ["DexScreener", "GeckoTerminal", "Helius DAS"] });
         }
         if (url.pathname === "/api/tokens") {
           // Share one short-lived result across page refreshes to avoid repeatedly
@@ -229,14 +293,14 @@ export default {
             return new Response(cached.body, { status: cached.status, headers });
           }
 
-          const result = await discoverTokens();
+          const result = await discoverTokens(env);
           const allFailed = Object.values(result.sourceStatus).every(s => !s.ok);
           const payload = {
             ok: !allFailed,
             tokens: result.tokens,
             sourceStatus: result.sourceStatus,
             updatedAt: new Date().toISOString(),
-            source: "DexScreener",
+            source: "DexScreener + GeckoTerminal + Helius DAS enrichment",
             note: "Uses DexScreener profiles, boosts, community takeovers and pair-search fallback. This is not a complete Pump.fun bonding-curve mint stream. Unique buyers, smart money and holder growth are not yet verified."
           };
           const response = new Response(JSON.stringify(payload), {
