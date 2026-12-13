@@ -6,6 +6,14 @@
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*"]
-  }
+    "run_worker_first": [
+      "/api/*"
+    ]
+  },
+  "kv_namespaces": [
+    {
+      "binding": "PUMP_STATE",
+      "id": "ee654a0623c84bc5b591f8a81e58efe2"
+    }
+  ]
 }
