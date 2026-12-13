@@ -188,6 +188,7 @@
 
       <section class="page" id="page-journal">
         <div class="toolbar"><div><h2>Trading Journal</h2><p>Every simulated buy and sell, including fees and realized P&amp;L.</p></div><button class="secondary-btn" id="export-journal">↓ Export CSV</button></div>
+        <div class="journal-chart-top"><div class="journal-chart-panel"><div class="panel-heading"><div><h3>Realized P&amp;L by day</h3><p>Daily net realized results from SELL events.</p></div></div><div id="journal-daily-chart" class="journal-daily-chart"><div class="empty">No realized results yet.</div></div></div></div>
         <div class="stats-grid compact"><article class="stat-card"><span>CLOSED TRADES</span><strong id="journal-closed">0</strong></article><article class="stat-card"><span>WIN RATE</span><strong id="journal-winrate">0%</strong></article><article class="stat-card"><span>REALIZED P&amp;L</span><strong id="journal-realized">$0.00</strong></article><article class="stat-card"><span>TOTAL FEES</span><strong id="journal-fees">$0.00</strong></article></div>
         <section class="journal-performance">
           <div class="section-heading"><div><h3>Performance Analytics</h3><p>Statistics calculated from recorded SELL events. Partial exits are counted as separate events.</p></div></div>
@@ -205,7 +206,7 @@
             <article class="stat-card"><span>AUTO SELL EVENTS</span><strong id="journal-auto-sells">0</strong><small>Exit events from auto-managed positions</small></article>
             <article class="stat-card"><span>MANUAL SELL EVENTS</span><strong id="journal-manual-sells">0</strong><small>Exit events from manual positions</small></article>
           </div>
-          <div class="journal-chart-panel"><div class="panel-heading"><div><h3>Realized P&amp;L by day</h3><p>Daily net realized results from SELL events.</p></div></div><div id="journal-daily-chart" class="journal-daily-chart"><div class="empty">No realized results yet.</div></div></div>
+          
         </section>
         <div class="table-wrap"><table><thead><tr><th>TIME</th><th>TYPE</th><th>TOKEN</th><th>PRICE</th><th>QUANTITY</th><th>FEE</th><th>REALIZED P&amp;L</th></tr></thead><tbody id="journal-rows"><tr><td colspan="7" class="empty">No trades recorded yet.</td></tr></tbody></table></div>
       </section>
