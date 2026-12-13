@@ -82,8 +82,8 @@ async function loadTokens() {
     }
 
     const failedSources = Object.entries(data.sourceStatus || {})
-      .filter(([, status]) => !status.ok)
-      .map(([name, status]) => `${name}: ${status.error || "failed"}`);
+      .filter(([, status]) => !status.ok || (Number(status.count) === 0))
+      .map(([name, status]) => `${name}: ${status.error || (status.count === 0 ? "no tokens returned" : "failed")}`);
     const detail = failedSources.length ? failedSources.join(" · ") : (data.error || `HTTP ${response.status}`);
     throw new Error(detail || "No tokens returned by market data provider");
   } catch (error) {
